@@ -2,6 +2,8 @@ package me.rerere.ai.core
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import me.rerere.ai.provider.CustomBody
+import me.rerere.ai.provider.CustomHeader
 
 /**
  * 模型级推理参数配置（替代旧的 provider host 硬编码 when(host) + modelId 关键词匹配）。
@@ -29,6 +31,10 @@ data class ReasoningConfig(
     val disabledValue: String = "disabled",
     /** THINKING_OBJECT / REASONING_OBJECT 风格下，enabled 档位发的对象值（默认 {"type":"enabled"}）。 */
     val enabledValue: String = "enabled",
+    /** 随推理参数一起注入的额外请求体（按 key 去重，thinking 渲染优先覆盖同 key 的普通 customBody）。 */
+    val extraBodies: List<CustomBody> = emptyList(),
+    /** 随推理参数一起注入的额外请求头（按 name 去重）。 */
+    val extraHeaders: List<CustomHeader> = emptyList(),
 ) {
     fun shouldApply(level: ReasoningLevel): Boolean = applyLevels?.contains(level) ?: true
 

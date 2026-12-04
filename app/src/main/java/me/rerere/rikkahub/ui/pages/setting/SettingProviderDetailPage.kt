@@ -130,6 +130,7 @@ import me.rerere.rikkahub.utils.UiState
 import me.rerere.rikkahub.utils.plus
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
+import me.rerere.rikkahub.data.model.ModelRulesLoader
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
 import kotlin.uuid.Uuid
@@ -483,6 +484,7 @@ private fun ModelSettingsForm(
 ) {
     val pagerState = rememberPagerState { 3 }
     val scope = rememberCoroutineScope()
+    val rulesLoader = koinInject<ModelRulesLoader>()
 
     fun setModelId(id: String) {
         // 手动新建模型时，仅在输入 modelId 的瞬间预填一次推断值，之后用户在下面的
@@ -491,6 +493,7 @@ private fun ModelSettingsForm(
             ModelPresetTemplate.applyTo(
                 model.copy(modelId = id, displayName = id),
                 parentProvider,
+                rulesLoader,
             )
         )
     }
@@ -675,6 +678,7 @@ private fun AddModelButton(
 ) {
     val dialogState = useEditState<Model> { onAddModel(it) }
     val scope = rememberCoroutineScope()
+    val rulesLoader = koinInject<ModelRulesLoader>()
 
     Row(
         horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -685,7 +689,7 @@ private fun AddModelButton(
             selectedModels = selectedModels,
             onModelSelected = { model ->
                 // 「可用模型」列表点 + ：这是唯一需要自动套模板的入口。
-                onAddModel(ModelPresetTemplate.applyTo(model, parentProvider))
+                onAddModel(ModelPresetTemplate.applyTo(model, parentProvider, rulesLoader))
             },
             onModelDeselected = { model ->
                 onRemoveModel(model)
@@ -696,7 +700,7 @@ private fun AddModelButton(
                         models = parentProvider.models + it.filter { model ->
                             parentProvider.models.none { existing -> existing.modelId == model.modelId }
                         }.map { model ->
-                            ModelPresetTemplate.applyTo(model, parentProvider)
+                            ModelPresetTemplate.applyTo(model, parentProvider, rulesLoader)
                         }
                     )
                 )

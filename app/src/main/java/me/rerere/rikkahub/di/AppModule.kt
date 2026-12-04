@@ -33,6 +33,11 @@ import org.koin.dsl.module
 val appModule = module {
     single<Json> { JsonInstant }
 
+    // 模型默认配置规则（agent 可编辑 config/model_rules.json）
+    single {
+        me.rerere.rikkahub.data.model.ModelRulesLoader(context = get())
+    }
+
     single {
         Highlighter(get())
     }

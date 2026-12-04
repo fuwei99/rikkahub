@@ -309,11 +309,6 @@ class ChatCompletionsAPI(
                 }
             }
 
-            if (params.model.isReasoningEnabled) {
-                // 推理参数由模型级 ReasoningConfig 驱动（setting-json/providers.json 可配），
-                // 不再在这里 when(host) 硬编码各 provider 协议。
-                renderReasoningParams(params.model.reasoningConfig, params.reasoningLevel, params.model.modelId)
-            }
 
             if (params.tools.isNotEmpty()) {
                 putJsonArray("tools") {
@@ -334,7 +329,27 @@ class ChatCompletionsAPI(
                     }
                 }
             }
-        }.mergeCustomBody(params.customBody)
+        }.let { base ->
+            // 自定义参数先合并（按 key 去重，后者覆盖前者），再渲染 thinking 参数覆盖同 key —— thinking 优先
+            val merged = base.mergeCustomBody(params.customBody)
+            if (params.model.isReasoningEnabled || params.model.reasoningConfig?.extraBodies?.isNotEmpty() == true) {
+                JsonObject(merged.toMutableMap()).also { out ->
+                    val cfg = params.model.reasoningConfig ?: ReasoningConfig.DEFAULT
+                    if (params.model.isReasoningEnabled) {
+                        out.renderReasoningParams(cfg, params.reasoningLevel, params.model.modelId)
+                    }
+                    // extraBodies 跟 thinking 一起注入；按 key 覆盖普通 customBody
+                    cfg.extraBodies.forEach { body ->
+                        if (body.key.isNotBlank()) {
+                            val existing = out[body.key]
+                            out[body.key] = if (existing is JsonObject && body.value is JsonObject) {
+                                JsonObject(existing.toMap() + body.value.toMap())
+                            } else body.value
+                        }
+                    }
+                }
+            } else merged
+        }
     }
 
     /**

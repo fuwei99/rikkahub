@@ -18,6 +18,8 @@ data class Model(
     val isReasoningEnabled: Boolean = true,
     /** 推理参数配置（null = 通用 OpenAI 协议兼容行为）。替代旧 provider host 硬编码。 */
     val reasoningConfig: ReasoningConfig? = null,
+    /** 该模型输出 token 上限（替代助手级 maxTokens，每种模型不同）。null = 不限制。 */
+    val maxTokens: Int? = null,
     /** 该模型出口带内容审核（如 Gemini PROHIBITED_CONTENT / LiteLLM moderation）。
      *  开启后，发往该模型的请求会先经 [MessageSanitizer] 处理（App 层可注入敏感词替换）。 */
     val hasContentModeration: Boolean = false,

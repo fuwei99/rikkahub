@@ -916,18 +916,22 @@ class GenerationHandler(
             model = model,
             temperature = assistant.temperature,
             topP = assistant.topP,
-            maxTokens = assistant.maxTokens,
+            // 模型级优先，助手级仅作旧数据兜底（UI 已删助手 maxTokens 输入框）
+            maxTokens = model.maxTokens ?: assistant.maxTokens,
             tools = if (model.toolCallingStrategy == ToolCallingStrategy.NATIVE) tools else emptyList(),
             // 对话级覆盖 ?? 助手默认（2026-08-18 重构）
             reasoningLevel = reasoningLevel ?: assistant.reasoningLevel,
+            // 按 name/key 去重，后者覆盖前者（distinctBy 保留首次 → 先反转再反转回来）
             customHeaders = buildList {
                 addAll(assistant.customHeaders)
                 addAll(model.customHeaders)
-            },
+                // thinking config 的额外 headers 最后写 → 优先级最高
+                addAll(model.reasoningConfig?.extraHeaders.orEmpty())
+            }.asReversed().distinctBy { it.name }.asReversed(),
             customBody = buildList {
                 addAll(assistant.customBodies)
                 addAll(model.customBodies)
-            }
+            }.asReversed().distinctBy { it.key }.asReversed()
         )
         if (stream) {
             try {

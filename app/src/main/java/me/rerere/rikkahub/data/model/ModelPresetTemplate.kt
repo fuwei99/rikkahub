@@ -4,6 +4,7 @@ import me.rerere.ai.provider.Modality
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.registry.ModelRegistry
+import me.rerere.rikkahub.data.model.ModelRulesLoader
 
 /**
  * 「可用模型」列表（provider /v1/models 拉回来的候选）点 + 添加时使用的预设模板。
@@ -17,15 +18,34 @@ import me.rerere.ai.registry.ModelRegistry
  */
 object ModelPresetTemplate {
 
-    /** 从注册表 + provider 特征推断出一份完整预设，用于新增模型时预填。 */
-    fun applyTo(model: Model, provider: ProviderSetting? = null): Model {
+    /**
+     * 从注册表 + provider 特征 + data 目录规则表推断出一份完整预设，用于新增模型时预填。
+     * 规则表命中优先级最高（覆盖注册表推断），之后用户改的就是最终值。
+     */
+    fun applyTo(
+        model: Model,
+        provider: ProviderSetting? = null,
+        rulesLoader: ModelRulesLoader? = null,
+    ): Model {
         val inputModalities = ModelRegistry.MODEL_INPUT_MODALITIES.getData(model.modelId)
         val outputModalities = ModelRegistry.MODEL_OUTPUT_MODALITIES.getData(model.modelId)
-        return model.copy(
+        val preset = model.copy(
             inputModalities = withProviderUrlHint(inputModalities, provider),
             outputModalities = outputModalities,
             toolCallingStrategy = ModelRegistry.MODEL_TOOL_STRATEGY.getData(model.modelId),
             isReasoningEnabled = ModelRegistry.MODEL_REASONING_ENABLED.getData(model.modelId),
+        )
+        val rule = rulesLoader?.match(preset, provider) ?: return preset
+        val patch = rule.patch
+        return preset.copy(
+            inputModalities = patch.inputModalities ?: preset.inputModalities,
+            outputModalities = patch.outputModalities ?: preset.outputModalities,
+            isReasoningEnabled = patch.isReasoningEnabled ?: preset.isReasoningEnabled,
+            reasoningConfig = patch.reasoningConfig ?: preset.reasoningConfig,
+            maxTokens = patch.maxTokens ?: preset.maxTokens,
+            toolCallingStrategy = patch.toolCallingStrategy ?: preset.toolCallingStrategy,
+            customHeaders = patch.customHeaders ?: preset.customHeaders,
+            customBodies = patch.customBodies ?: preset.customBodies,
         )
     }
 

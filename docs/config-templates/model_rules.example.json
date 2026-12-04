@@ -1,0 +1,160 @@
+{
+  "_comment": "模型默认配置规则表（agent 可编辑，改完立即生效，无需重启/发版）。新增模型时按 priority 降序取第一条命中的规则，把 patch 套到模型上一次性落盘到 providers.json。之后用户在 UI 里改的就是最终值，不会再被回灌。",
+  "_fields": {
+    "match.providerNames": "provider 名称关键词（ignoreCase contains），任一命中",
+    "match.baseUrlHosts": "provider baseUrl 的 host 关键词，任一命中",
+    "match.modelIdContains": "modelId 关键词（ignoreCase contains），任一命中",
+    "match.modelIdRegex": "modelId 正则（完整匹配，ignoreCase）",
+    "patch.reasoningConfig.style": "effort | enable_thinking | thinking_object | reasoning_object | budget | none",
+    "patch.reasoningConfig.effortValues": "档位→值映射，档位: off/on/auto/low/medium/high/xhigh/max",
+    "patch.reasoningConfig.applyLevels": "哪些档位发主参数（如 AUTO 静默就不列 auto）",
+    "patch.reasoningConfig.supportedLevels": "UI 可选的档位白名单，null=默认",
+    "patch.reasoningConfig.extraBodies": "随 thinking 注入的额外请求体（[{key, value}]），thinking 参数优先覆盖同 key",
+    "patch.reasoningConfig.extraHeaders": "随 thinking 注入的额外请求头（[{name, value}]）"
+  },
+  "rules": [
+    {
+      "id": "openrouter",
+      "priority": 100,
+      "match": { "baseUrlHosts": ["openrouter.ai"], "providerNames": ["openrouter"] },
+      "patch": {
+        "reasoningConfig": {
+          "style": "reasoning_object",
+          "key": "reasoning",
+          "effortValues": { "off": "none" }
+        }
+      }
+    },
+    {
+      "id": "deepseek-official",
+      "priority": 100,
+      "match": { "baseUrlHosts": ["api.deepseek.com"] },
+      "patch": {
+        "reasoningConfig": {
+          "style": "thinking_object",
+          "key": "thinking",
+          "applyLevels": ["off", "on", "low", "medium", "high", "xhigh", "max"],
+          "effortValues": { "low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max" }
+        }
+      }
+    },
+    {
+      "id": "nvidia-deepseek-v4",
+      "priority": 110,
+      "match": {
+        "baseUrlHosts": ["integrate.api.nvidia.com"],
+        "modelIdRegex": ".*deepseek.*v4.*"
+      },
+      "patch": {
+        "reasoningConfig": {
+          "style": "effort",
+          "key": "reasoning_effort",
+          "effortValues": { "off": "none", "xhigh": "max", "high": "high", "medium": "high", "low": "high" },
+          "applyLevels": ["off", "low", "medium", "high", "xhigh", "max"]
+        }
+      }
+    },
+    {
+      "id": "dashscope-qwen",
+      "priority": 100,
+      "match": { "baseUrlHosts": ["dashscope.aliyuncs.com"] },
+      "patch": {
+        "reasoningConfig": {
+          "style": "budget",
+          "key": "enable_thinking",
+          "budgetKey": "thinking_budget"
+        }
+      }
+    },
+    {
+      "id": "volcengine-ark",
+      "priority": 100,
+      "match": { "baseUrlHosts": ["ark.cn-beijing.volces.com"] },
+      "patch": {
+        "reasoningConfig": {
+          "style": "thinking_object",
+          "key": "thinking",
+          "applyLevels": ["off", "on", "low", "medium", "high", "xhigh", "max"],
+          "effortValues": { "low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max" }
+        },
+        "inputModalities": ["text", "image", "url"]
+      }
+    },
+    {
+      "id": "siliconflow-thinking-models",
+      "priority": 100,
+      "match": {
+        "baseUrlHosts": ["api.siliconflow.cn"],
+        "modelIdContains": ["kimi-k2.5", "glm-5", "glm-4.7", "deepseek-v3.2", "qwen3.5", "qwen3-", "hunyuan-a13b", "deepseek-v4"]
+      },
+      "patch": {
+        "reasoningConfig": { "style": "enable_thinking", "key": "enable_thinking" }
+      }
+    },
+    {
+      "id": "zhipu-bigmodel",
+      "priority": 100,
+      "match": { "baseUrlHosts": ["open.bigmodel.cn"] },
+      "patch": {
+        "reasoningConfig": { "style": "thinking_object", "key": "thinking" }
+      }
+    },
+    {
+      "id": "moonshot",
+      "priority": 100,
+      "match": { "baseUrlHosts": ["api.moonshot.cn"] },
+      "patch": {
+        "reasoningConfig": { "style": "thinking_object", "key": "thinking" }
+      }
+    },
+    {
+      "id": "shenshu-intern",
+      "priority": 100,
+      "match": { "baseUrlHosts": ["chat.intern-ai.org.cn"] },
+      "patch": {
+        "reasoningConfig": { "style": "enable_thinking", "key": "thinking_mode" }
+      }
+    },
+    {
+      "id": "aiping",
+      "priority": 100,
+      "match": { "baseUrlHosts": ["aiping.cn"] },
+      "patch": {
+        "reasoningConfig": { "style": "enable_thinking", "key": "enable_thinking" }
+      }
+    },
+    {
+      "id": "opencode",
+      "priority": 100,
+      "match": { "baseUrlHosts": ["opencode.ai"] },
+      "patch": {
+        "reasoningConfig": {
+          "style": "effort",
+          "key": "reasoning_effort",
+          "applyLevels": ["off", "low", "medium", "high", "xhigh", "max"]
+        }
+      }
+    },
+    {
+      "id": "mistral-no-thinking",
+      "priority": 100,
+      "match": { "baseUrlHosts": ["api.mistral.ai"] },
+      "patch": {
+        "reasoningConfig": { "style": "none" }
+      }
+    },
+    {
+      "id": "official-openai-effort",
+      "priority": 90,
+      "match": { "providerNames": ["openai"], "baseUrlHosts": ["api.openai.com"] },
+      "patch": {
+        "reasoningConfig": {
+          "style": "effort",
+          "key": "reasoning_effort",
+          "effortValues": { "off": "low" },
+          "applyLevels": ["off", "low", "medium", "high", "xhigh", "max"]
+        }
+      }
+    }
+  ]
+}
