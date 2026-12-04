@@ -48,7 +48,7 @@ class ModelRulesLoader(context: Context) {
         val rules = load()
         if (rules.isEmpty()) return null
         val baseUrlHost = (provider as? ProviderSetting.OpenAI)?.baseUrl
-            ?.substringAfter("://", "").substringBefore("/").substringBefore(":")
+            ?.let { it.substringAfter("://", "").substringBefore("/").substringBefore(":") }
         return rules.firstOrNull { rule -> matches(rule.match, model, provider, baseUrlHost) }
     }
 
