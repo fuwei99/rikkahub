@@ -14,6 +14,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonArrayBuilder
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
@@ -27,7 +28,9 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import me.rerere.ai.core.MessageRole
+import me.rerere.ai.core.ReasoningConfig
 import me.rerere.ai.core.ReasoningLevel
+import me.rerere.ai.core.ReasoningParamStyle
 import me.rerere.ai.core.TokenUsage
 import me.rerere.ai.provider.Modality
 import me.rerere.ai.provider.Model
@@ -307,165 +310,9 @@ class ChatCompletionsAPI(
             }
 
             if (params.model.isReasoningEnabled) {
-                val level = params.reasoningLevel
-                val isOpenRouter = host == "openrouter.ai" ||
-                        host.contains("openrouter", ignoreCase = true) ||
-                        providerSetting.id.toString() == "d5734028-d39b-4d41-9841-fd648d65440e" ||
-                        providerSetting.name.equals("OpenRouter", ignoreCase = true)
-                val matchedHost = if (isOpenRouter) "openrouter.ai" else host
-
-                when (matchedHost) {
-                    "openrouter.ai" -> {
-                        // https://openrouter.ai/docs/use-cases/reasoning-tokens
-                        put("reasoning", buildJsonObject {
-                            when (level) {
-                                ReasoningLevel.OFF -> put("effort", "none")
-                                ReasoningLevel.ON -> put("enabled", true)
-                                ReasoningLevel.AUTO -> put("enabled", true)
-                                else -> put("effort", level.effort)
-                            }
-                        })
-                    }
-
-                    "dashscope.aliyuncs.com" -> {
-                        // 阿里云百炼
-                        // https://bailian.console.aliyun.com/console?tab=doc#/doc/?type=model&url=https%3A%2F%2Fhelp.aliyun.com%2Fdocument_detail%2F2870973.html&renderType=iframe
-                        put("enable_thinking", level.isEnabled)
-                        if (level != ReasoningLevel.AUTO && level != ReasoningLevel.ON) put("thinking_budget", level.budgetTokens)
-                    }
-
-                    "ark.cn-beijing.volces.com" -> {
-                        // 豆包 (火山)
-                        // OFF 用 thinking:{type:disabled}，ON 用 thinking:{type:enabled}
-                        // LOW~MAX 只用 reasoning_effort（避免与 thinking 冲突）
-                        when (level) {
-                            ReasoningLevel.OFF -> put("thinking", buildJsonObject { put("type", "disabled") })
-                            ReasoningLevel.ON -> put("thinking", buildJsonObject { put("type", "enabled") })
-                            ReasoningLevel.AUTO -> {} // 啥都不发，网关自适应
-                            else -> put("reasoning_effort", level.effort)
-                        }
-                    }
-
-                    "api.mistral.ai" -> {
-                        // Mistral 不支持
-                    }
-
-                    "chat.intern-ai.org.cn" -> {
-                        // 书生
-                        // https://internlm.intern-ai.org.cn/api/document?lang=zh
-                        put("thinking_mode", level.isEnabled)
-                    }
-
-                    "api.siliconflow.cn" -> {
-                        // https://docs.siliconflow.cn/cn/userguide/capabilities/reasoning#3-1-api-%E5%8F%82%E6%95%B0
-                        val modelId = params.model.modelId
-                        val siliconflowThinkingModels = setOf(
-                            "Pro/moonshotai/Kimi-K2.5",
-                            "Pro/zai-org/GLM-5",
-                            "Pro/zai-org/GLM-5.1",
-                            "Pro/zai-org/GLM-4.7",
-                            "deepseek-ai/DeepSeek-V3.2",
-                            "Pro/deepseek-ai/DeepSeek-V3.2",
-                            "Qwen/Qwen3.5-397B-A17B",
-                            "Qwen/Qwen3.5-122B-A10B",
-                            "Qwen/Qwen3.5-35B-A3B",
-                            "Qwen/Qwen3.5-27B",
-                            "Qwen/Qwen3.5-9B",
-                            "Qwen/Qwen3.5-4B",
-                            "zai-org/GLM-4.6",
-                            "Qwen/Qwen3-8B",
-                            "Qwen/Qwen3-14B",
-                            "Qwen/Qwen3-32B",
-                            "Qwen/Qwen3-30B-A3B",
-                            "tencent/Hunyuan-A13B-Instruct",
-                            "zai-org/GLM-4.5V",
-                            "deepseek-ai/DeepSeek-V3.1-Terminus",
-                            "Pro/deepseek-ai/DeepSeek-V3.1-Terminus",
-                            "deepseek-ai/DeepSeek-V4-Flash",
-                            "Pro/deepseek-ai/DeepSeek-V4-Flash",
-                            "deepseek-ai/DeepSeek-V4-Pro",
-                            "Pro/deepseek-ai/DeepSeek-V4-Pro",
-                        )
-                        if (modelId in siliconflowThinkingModels) {
-                            put("enable_thinking", level.isEnabled)
-                        }
-                    }
-
-                    "aiping.cn" -> {
-                        put("enable_thinking", level.isEnabled)
-                    }
-
-                    "open.bigmodel.cn" -> {
-                        put("thinking", buildJsonObject {
-                            put("type", if (!level.isEnabled) "disabled" else "enabled")
-                        })
-                    }
-
-                    "api.moonshot.cn" -> {
-                        put("thinking", buildJsonObject {
-                            put("type", if (!level.isEnabled) "disabled" else "enabled")
-                        })
-                    }
-
-                    "api.deepseek.com" -> {
-                        // OFF 用 thinking:{type:disabled}，ON 用 thinking:{type:enabled}
-                        // LOW~MAX 只用 reasoning_effort（避免与 thinking 冲突）
-                        when (level) {
-                            ReasoningLevel.OFF -> put("thinking", buildJsonObject { put("type", "disabled") })
-                            ReasoningLevel.ON -> put("thinking", buildJsonObject { put("type", "enabled") })
-                            ReasoningLevel.AUTO -> {} // 啥都不发，网关自适应
-                            else -> put("reasoning_effort", level.effort)
-                        }
-                    }
-
-                    "integrate.api.nvidia.com" -> {
-                        if ("deepseek-v4" in params.model.modelId.lowercase()) {
-                            if (level != ReasoningLevel.AUTO && level != ReasoningLevel.ON) {
-                                val effort = when (level) {
-                                    ReasoningLevel.XHIGH -> "max"
-                                    ReasoningLevel.OFF -> "none"
-                                    else -> "high"
-                                }
-                                put("reasoning_effort", effort)
-                            }
-                        } else {
-                            if (level != ReasoningLevel.AUTO && level != ReasoningLevel.ON) {
-                                put("reasoning_effort", if (level.effort == "none") "low" else level.effort)
-                            }
-                        }
-                    }
-
-                    "opencode.ai" -> {
-                        if (level != ReasoningLevel.AUTO && level != ReasoningLevel.ON) {
-                            put("reasoning_effort", level.effort)
-                        }
-                    }
-
-                    else -> {
-                        val isOfficialOpenAI = providerSetting.name.equals("openai", ignoreCase = true)
-                        if (isOfficialOpenAI) {
-                            // OpenAI 官方
-                            // 文档中，completions API 支持 "low", "medium", "high", "xhigh"
-                            if (level != ReasoningLevel.AUTO && level != ReasoningLevel.ON) {
-                                val effort = when (level) {
-                                    ReasoningLevel.OFF -> "low"
-                                    else -> level.effort
-                                }
-                                put("reasoning_effort", effort)
-                            }
-                        } else {
-                            // 自定义 OpenAI (按类似 DeepSeek 的思维链控制协议处理)
-                            // OFF 用 thinking:{type:disabled}，ON 用 thinking:{type:enabled}
-                            // LOW~MAX 只用 reasoning_effort（避免与 thinking 冲突）
-                            when (level) {
-                                ReasoningLevel.OFF -> put("thinking", buildJsonObject { put("type", "disabled") })
-                                ReasoningLevel.ON -> put("thinking", buildJsonObject { put("type", "enabled") })
-                                ReasoningLevel.AUTO -> {} // 啥都不发，网关自适应
-                                else -> put("reasoning_effort", level.effort)
-                            }
-                        }
-                    }
-                }
+                // 推理参数由模型级 ReasoningConfig 驱动（setting-json/providers.json 可配），
+                // 不再在这里 when(host) 硬编码各 provider 协议。
+                renderReasoningParams(params.model.reasoningConfig, params.reasoningLevel, params.model.modelId)
             }
 
             if (params.tools.isNotEmpty()) {
@@ -488,6 +335,64 @@ class ChatCompletionsAPI(
                 }
             }
         }.mergeCustomBody(params.customBody)
+    }
+
+    /**
+     * 通用推理参数渲染器（替代旧的 when(host) + modelId 关键词硬编码）。
+     *
+     * 配置从 [ReasoningConfig] 来，模型没配就用 DEFAULT（通用 OpenAI 协议）。
+     * 所有 provider 差异都收敛到 style + effortValues + applyLevels 三个维度。
+     */
+    private fun JsonObjectBuilder.renderReasoningParams(
+        config: ReasoningConfig?,
+        level: ReasoningLevel,
+        modelId: String,
+    ) {
+        val cfg = config ?: ReasoningConfig.DEFAULT
+        if (cfg.style == ReasoningParamStyle.NONE) return
+        if (!cfg.shouldApply(level)) return
+
+        when (cfg.style) {
+            ReasoningParamStyle.OPENAI_EFFORT -> {
+                val effort = cfg.valueFor(level)
+                if (effort.isNotBlank()) put(cfg.key.ifBlank { "reasoning_effort" }, effort)
+                if (cfg.includeBudgetTokens && level.budgetTokens > 0) put(cfg.budgetKey, level.budgetTokens)
+            }
+
+            ReasoningParamStyle.ENABLE_THINKING -> {
+                put(cfg.key.ifBlank { "enable_thinking" }, level.isEnabled)
+            }
+
+            ReasoningParamStyle.THINKING_OBJECT -> {
+                val type = when (level) {
+                    ReasoningLevel.OFF -> cfg.disabledValue
+                    else -> cfg.enabledValue
+                }
+                put(cfg.key.ifBlank { "thinking" }, buildJsonObject { put("type", type) })
+                // thinking:{type} 与 reasoning_effort 同时发会冲突：仅非 OFF/ON/AUTO 且显式映射时才补 effort
+                if (level !in setOf(ReasoningLevel.OFF, ReasoningLevel.ON, ReasoningLevel.AUTO)) {
+                    val effort = cfg.effortValues[level]
+                    if (!effort.isNullOrBlank()) put("reasoning_effort", effort)
+                }
+            }
+
+            ReasoningParamStyle.REASONING_OBJECT -> {
+                put(cfg.key.ifBlank { "reasoning" }, buildJsonObject {
+                    when (level) {
+                        ReasoningLevel.OFF -> put("effort", "none")
+                        ReasoningLevel.ON, ReasoningLevel.AUTO -> put("enabled", true)
+                        else -> put("effort", cfg.valueFor(level))
+                    }
+                })
+            }
+
+            ReasoningParamStyle.BUDGET -> {
+                put(cfg.key.ifBlank { "enable_thinking" }, level.isEnabled)
+                if (level.budgetTokens > 0) put(cfg.budgetKey, level.budgetTokens)
+            }
+
+            ReasoningParamStyle.NONE -> {}
+        }
     }
 
     private fun isModelAllowTemperature(model: Model): Boolean {

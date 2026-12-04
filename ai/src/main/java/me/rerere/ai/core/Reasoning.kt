@@ -40,6 +40,12 @@ enum class ReasoningLevel(
          *   - Opus 4.7 / 4.8 / Fable 5 / Mythos 5 / Mythos Preview: low medium high xhigh max
          * 其他模型默认使用 xhigh 作为最高档.
          */
+        /** 新入口：模型级配置优先（supportedLevels），无配置才走老的 modelId 关键词兜底。 */
+        fun getSupportedLevels(config: ReasoningConfig?, modelId: String?): List<ReasoningLevel> {
+            config?.supportedLevels?.takeIf { it.isNotEmpty() }?.let { return it }
+            return getSupportedLevels(modelId)
+        }
+
         fun getSupportedLevels(modelId: String?): List<ReasoningLevel> {
             if (modelId.isNullOrBlank()) {
                 return listOf(OFF, ON, AUTO, LOW, MEDIUM, HIGH, XHIGH)

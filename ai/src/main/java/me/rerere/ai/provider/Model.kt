@@ -1,6 +1,7 @@
 package me.rerere.ai.provider
 
 import kotlinx.serialization.Serializable
+import me.rerere.ai.core.ReasoningConfig
 import kotlin.uuid.Uuid
 
 @Serializable
@@ -15,6 +16,8 @@ data class Model(
     val outputModalities: List<Modality> = listOf(Modality.TEXT),
     val abilities: List<ModelAbility> = emptyList(),
     val isReasoningEnabled: Boolean = true,
+    /** 推理参数配置（null = 通用 OpenAI 协议兼容行为）。替代旧 provider host 硬编码。 */
+    val reasoningConfig: ReasoningConfig? = null,
     /** 该模型出口带内容审核（如 Gemini PROHIBITED_CONTENT / LiteLLM moderation）。
      *  开启后，发往该模型的请求会先经 [MessageSanitizer] 处理（App 层可注入敏感词替换）。 */
     val hasContentModeration: Boolean = false,
