@@ -331,24 +331,21 @@ class ChatCompletionsAPI(
             }
         }.let { base ->
             // 自定义参数先合并（按 key 去重，后者覆盖前者），再渲染 thinking 参数覆盖同 key —— thinking 优先
-            val merged = base.mergeCustomBody(params.customBody)
-            if (params.model.isReasoningEnabled || params.model.reasoningConfig?.extraBodies?.isNotEmpty() == true) {
-                JsonObject(merged.toMutableMap()).also { out ->
-                    val cfg = params.model.reasoningConfig ?: ReasoningConfig.DEFAULT
-                    if (params.model.isReasoningEnabled) {
-                        out.renderReasoningParams(cfg, params.reasoningLevel, params.model.modelId)
-                    }
-                    // extraBodies 跟 thinking 一起注入；按 key 覆盖普通 customBody
-                    cfg.extraBodies.forEach { body ->
-                        if (body.key.isNotBlank()) {
-                            val existing = out[body.key]
-                            out[body.key] = if (existing is JsonObject && body.value is JsonObject) {
-                                JsonObject(existing.toMap() + body.value.toMap())
-                            } else body.value
-                        }
-                    }
+            val out = base.mergeCustomBody(params.customBody).toMutableMap()
+            val cfg = params.model.reasoningConfig ?: ReasoningConfig.DEFAULT
+            if (params.model.isReasoningEnabled) {
+                out.renderReasoningParams(cfg, params.reasoningLevel)
+            }
+            // extraBodies 跟 thinking 一起注入；按 key 覆盖普通 customBody
+            cfg.extraBodies.forEach { body ->
+                if (body.key.isNotBlank()) {
+                    val existing = out[body.key]
+                    out[body.key] = if (existing is JsonObject && body.value is JsonObject) {
+                        JsonObject(existing.toMap() + body.value.toMap())
+                    } else body.value
                 }
-            } else merged
+            }
+            JsonObject(out)
         }
     }
 
@@ -358,10 +355,13 @@ class ChatCompletionsAPI(
      * 配置从 [ReasoningConfig] 来，模型没配就用 DEFAULT（通用 OpenAI 协议）。
      * 所有 provider 差异都收敛到 style + effortValues + applyLevels 三个维度。
      */
-    private fun JsonObjectBuilder.renderReasoningParams(
+    /**
+     * 通用推理参数渲染器（替代旧的 when(host) + modelId 关键词硬编码）。
+     * 直接写 MutableMap，便于在 finalize 阶段覆盖同 key 的普通 customBody（thinking 优先）。
+     */
+    private fun MutableMap<String, JsonElement>.renderReasoningParams(
         config: ReasoningConfig?,
         level: ReasoningLevel,
-        modelId: String,
     ) {
         val cfg = config ?: ReasoningConfig.DEFAULT
         if (cfg.style == ReasoningParamStyle.NONE) return
@@ -370,12 +370,12 @@ class ChatCompletionsAPI(
         when (cfg.style) {
             ReasoningParamStyle.OPENAI_EFFORT -> {
                 val effort = cfg.valueFor(level)
-                if (effort.isNotBlank()) put(cfg.key.ifBlank { "reasoning_effort" }, effort)
-                if (cfg.includeBudgetTokens && level.budgetTokens > 0) put(cfg.budgetKey, level.budgetTokens)
+                if (effort.isNotBlank()) put(cfg.key.ifBlank { "reasoning_effort" }, JsonPrimitive(effort))
+                if (cfg.includeBudgetTokens && level.budgetTokens > 0) put(cfg.budgetKey, JsonPrimitive(level.budgetTokens))
             }
 
             ReasoningParamStyle.ENABLE_THINKING -> {
-                put(cfg.key.ifBlank { "enable_thinking" }, level.isEnabled)
+                put(cfg.key.ifBlank { "enable_thinking" }, JsonPrimitive(level.isEnabled))
             }
 
             ReasoningParamStyle.THINKING_OBJECT -> {
@@ -384,10 +384,9 @@ class ChatCompletionsAPI(
                     else -> cfg.enabledValue
                 }
                 put(cfg.key.ifBlank { "thinking" }, buildJsonObject { put("type", type) })
-                // thinking:{type} 与 reasoning_effort 同时发会冲突：仅非 OFF/ON/AUTO 且显式映射时才补 effort
                 if (level !in setOf(ReasoningLevel.OFF, ReasoningLevel.ON, ReasoningLevel.AUTO)) {
                     val effort = cfg.effortValues[level]
-                    if (!effort.isNullOrBlank()) put("reasoning_effort", effort)
+                    if (!effort.isNullOrBlank()) put("reasoning_effort", JsonPrimitive(effort))
                 }
             }
 
@@ -402,8 +401,8 @@ class ChatCompletionsAPI(
             }
 
             ReasoningParamStyle.BUDGET -> {
-                put(cfg.key.ifBlank { "enable_thinking" }, level.isEnabled)
-                if (level.budgetTokens > 0) put(cfg.budgetKey, level.budgetTokens)
+                put(cfg.key.ifBlank { "enable_thinking" }, JsonPrimitive(level.isEnabled))
+                if (level.budgetTokens > 0) put(cfg.budgetKey, JsonPrimitive(level.budgetTokens))
             }
 
             ReasoningParamStyle.NONE -> {}
