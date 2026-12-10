@@ -54,6 +54,16 @@ internal fun buildPhoneControlTool(): Tool = Tool(
           比坐标点击对自定义 View 更可靠。参数 text。
         - click_id：按 resource-id 点击。参数 view_id（如 com.tencent.mm:id/btn）。
 
+        操作录制（让 AI 看你的操作后模仿）：
+        - record_start / record_stop：开/关录制。录制把无障碍看到的用户操作逐条落盘到
+          /rikkahub-data/agent-record/session-<epoch>.jsonl（workspace 可读），每条形如
+          {"kind":"click","t":...,"pkg":...,"view_id":...,"bounds":...,"text":...,"source":"user"}。
+          agent 自己发起的点击标 source=agent，跟真人操作区分。
+        - record_status：查录制状态（active / session_file / workspace_path / event_count）。
+        - record_read：读最近记录（参数 last_n，默认 200，0=全读），返回 JSON 数组。
+          AI 读完就能自己写 workspace py 脚本调本工具的 tap/swipe 复现操作。
+          悬浮窗圆点也能开/关录制（点 RK 小球 → 开始/停止录制）。
+
         典型用法：先 dump_ui 看结构 → 找目标节点 bounds → tap 中心坐标。
         屏幕坐标与 bounds 同一坐标系（物理像素），不用换算。
     """.trimIndent(),
@@ -65,6 +75,7 @@ internal fun buildPhoneControlTool(): Tool = Tool(
                     put("enum", JsonArray(listOf(
                         "status", "dump_ui", "tap", "long_click", "swipe",
                         "click_text", "click_node_action", "click_id",
+                        "record_start", "record_stop", "record_status", "record_read",
                     ).map { JsonPrimitive(it) }))
                     put("description", "要执行的操作")
                 })
@@ -88,6 +99,7 @@ internal fun buildPhoneControlTool(): Tool = Tool(
                 put("text", buildJsonObject { put("type", "string"); put("description", "click_text / click_node_action 的文本") })
                 put("exact", buildJsonObject { put("type", "boolean"); put("description", "click_text 是否精确匹配，默认 true") })
                 put("view_id", buildJsonObject { put("type", "string"); put("description", "click_id 的 resource-id") })
+                put("last_n", buildJsonObject { put("type", "integer"); put("description", "record_read 读最近 N 条，0=全读，默认 200") })
             },
             required = listOf("action"),
         )
@@ -136,6 +148,26 @@ internal fun buildPhoneControlTool(): Tool = Tool(
 
             "click_id" -> AgentPhoneController.clickId(strVal("view_id"))
 
+            "record_start" -> statusMapToJson(
+                me.rerere.rikkahub.focus.ActionRecorder.start()
+            )
+
+            "record_stop" -> statusMapToJson(
+                me.rerere.rikkahub.focus.ActionRecorder.stop()
+            )
+
+            "record_status" -> statusMapToJson(
+                me.rerere.rikkahub.focus.ActionRecorder.status()
+            )
+
+            "record_read" -> {
+                val records = me.rerere.rikkahub.focus.ActionRecorder.readRecords(intVal("last_n"))
+                buildJsonObject {
+                    put("ok", true)
+                    put("records", kotlinx.serialization.json.Json.parseToJsonElement(records))
+                }.toString()
+            }
+
             else -> buildJsonObject {
                 put("ok", false)
                 put("error", "unknown action: $action")
@@ -144,3 +176,20 @@ internal fun buildPhoneControlTool(): Tool = Tool(
         listOf(UIMessagePart.Text(result))
     },
 )
+
+/** 把 ActionRecorder 的状态 Map 转成 JSON 字符串（值按真实类型写，不无脑转字符串）。 */
+private fun statusMapToJson(map: Map<String, Any?>): String = buildJsonObject {
+    put("ok", true)
+    map.forEach { (k, v) ->
+        when (v) {
+            null -> put(k, kotlinx.serialization.json.JsonNull)
+            is String -> put(k, v)
+            is Boolean -> put(k, v)
+            is Int -> put(k, v)
+            is Long -> put(k, v)
+            is Float -> put(k, v)
+            is Double -> put(k, v)
+            else -> put(k, v.toString())
+        }
+    }
+}.toString()

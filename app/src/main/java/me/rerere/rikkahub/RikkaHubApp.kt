@@ -71,6 +71,9 @@ const val WEB_SERVER_NOTIFICATION_CHANNEL_ID = "web_server"
 const val WORKSPACE_PROCESS_NOTIFICATION_CHANNEL_ID = "workspace_process"
 
 class RikkaHubApp : Application() {
+    /** 多功能悬浮窗（操作录制控制面），onCreate 挂上，进程存活期间常驻。 */
+    private var floatingControlOverlay: me.rerere.rikkahub.service.FloatingControlOverlay? = null
+
     override fun onCreate() {
         super.onCreate()
 
@@ -191,6 +194,14 @@ class RikkaHubApp : Application() {
         me.rerere.rikkahub.focus.FocusPolicyEngine.injectedContext = this
         runCatching { me.rerere.rikkahub.focus.CooldownScreenLock.attach(this) }
             .onFailure { Log.w(TAG, "CooldownScreenLock.attach failed", it) }
+
+        // 操作录制器 + 多功能悬浮窗（2026-12-10）：恢复录制状态 + 挂悬浮球。
+        runCatching { me.rerere.rikkahub.focus.ActionRecorder.attach(this) }
+            .onFailure { Log.w(TAG, "ActionRecorder.attach failed", it) }
+        runCatching {
+            floatingControlOverlay = me.rerere.rikkahub.service.FloatingControlOverlay(this)
+            floatingControlOverlay?.show()
+        }.onFailure { Log.w(TAG, "FloatingControlOverlay.show failed", it) }
         bootStage("before startFocusRuntimeMirror")
         startFocusRuntimeMirror()
         bootStage("after startFocusRuntimeMirror")

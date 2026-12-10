@@ -29,6 +29,8 @@ class FocusAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
+        // 操作录制：把用户操作事件喂给录制器（内部有 active 开关 + 去抖，开销极小）。
+        ActionRecorder.onEvent(event)
         val relevant = event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
             event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED
         if (!relevant) return

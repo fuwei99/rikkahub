@@ -227,6 +227,7 @@ object AgentPhoneController {
         val root = svc.rootInActiveWindow ?: return errorJson("当前没有可读取的窗口")
         val target = findNode(root, text, false) ?: return errorJson("没找到匹配节点: $text")
         return if (target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+            ActionRecorder.recordAgentAction("click_node_action", "text=$text")
             okJson("click_node_action", mapOf("text" to text))
         } else {
             errorJson("节点找到但 ACTION_CLICK 失败: $text")
@@ -248,6 +249,7 @@ object AgentPhoneController {
                 )
             ).build()
         return if (svc.dispatchGesture(gesture, null, null)) {
+            ActionRecorder.recordAgentAction("swipe", "$x1,$y1 -> $x2,$y2 in ${durationMs}ms")
             okJson("swipe", mapOf("from" to "$x1,$y1", "to" to "$x2,$y2", "duration_ms" to durationMs))
         } else {
             errorJson("dispatchGesture 失败（手势被系统拒绝）")
@@ -268,8 +270,10 @@ object AgentPhoneController {
             .addStroke(stroke).build()
         return if (svc.dispatchGesture(gesture, null, null)) {
             if (holdMs > 0) {
+                ActionRecorder.recordAgentAction("long_click", "x=${x.toInt()},y=${y.toInt()},hold=${holdMs}ms")
                 okJson("long_click", mapOf("x" to x, "y" to y, "hold_ms" to holdMs))
             } else {
+                ActionRecorder.recordAgentAction("tap", "x=${x.toInt()},y=${y.toInt()}")
                 okJson("tap", mapOf("x" to x, "y" to y))
             }
         } else {
