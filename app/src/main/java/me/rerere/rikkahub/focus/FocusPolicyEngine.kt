@@ -383,7 +383,11 @@ object FocusPolicyEngine {
      * @param baselineSeconds json 里配的基础时长（默认 20），阶梯在它之上递进。
      * @return 本次实际执行的黑屏秒数。
      */
-    fun escalatingBlockedPageBlackout(baselineSeconds: Long, doBlackout: Boolean = true): Long {
+    fun escalatingBlockedPageBlackout(
+        baselineSeconds: Long,
+        doBlackout: Boolean = true,
+        deferLock: Boolean = false,
+    ): Long {
         val ctx = toolContext()
         val windowMs = 2 * 60 * 1000L
         val now = System.currentTimeMillis()
@@ -407,7 +411,13 @@ object FocusPolicyEngine {
 
         recordDecision("blocked-page-hit#$nth:${seconds}s")
         if (doBlackout && ctx != null) {
-            CooldownScreenLock.enforceUntil(ctx, now + seconds * 1000L)
+            if (deferLock) {
+                // 只武装冷静期状态（解锁即回锁），不立即 lockNow ——
+                // 让调用方先把锁机页切到前台再锁屏，否则解锁后回到违规页。
+                CooldownScreenLock.armCooldown(ctx, now + seconds * 1000L)
+            } else {
+                CooldownScreenLock.enforceUntil(ctx, now + seconds * 1000L)
+            }
         }
         persistRuntime(force = true)
         return seconds

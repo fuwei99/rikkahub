@@ -134,6 +134,30 @@ object CooldownScreenLock {
         return locked
     }
 
+    /**
+     * 只武装冷静期状态（截止时刻 + 解锁监听），**不立即锁屏**（2026-12-11）。
+     * 用于"先把锁机页切前台、再锁屏"的场景 —— 否则解锁后回到违规页会死循环。
+     * 冷静期内用户一解锁仍会被 [unlockReceiver] 回锁。
+     */
+    fun armCooldown(context: Context, until: Long) {
+        val ctx = context.applicationContext
+        appContext = ctx
+        ensureReceiver(ctx)
+        cooldownUntil = until
+        runCatching {
+            ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().putLong(KEY_UNTIL, until).apply()
+        }
+        Log.w(TAG, "cooldown armed (no lock yet): until=$until")
+    }
+
+    /** 立即锁屏（供调用方在锁机页就位后主动触发）。 */
+    fun lockNowNow(context: Context): Boolean {
+        val ctx = context.applicationContext
+        appContext = ctx
+        return lockNow(ctx)
+    }
+
     /** 已在冷静期时只补一次锁屏，**不重置**倒计时（防止连点无限延长冷静期）。 */
     fun relock(context: Context) {
         val ctx = context.applicationContext

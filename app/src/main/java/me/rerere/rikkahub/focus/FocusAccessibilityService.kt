@@ -99,10 +99,17 @@ class FocusAccessibilityService : AccessibilityService() {
         // baseline 取 json 的 blockedPageBlackoutSeconds（默认 20）。
         val baseline = cfg.blockedPageBlackoutSeconds.coerceIn(1L, 60L)
         val seconds = FocusPolicyEngine.escalatingBlockedPageBlackout(
-            baseline, doBlackout = cfg.blackoutOnBlockedPage
+            baseline, doBlackout = cfg.blackoutOnBlockedPage, deferLock = true
         )
 
-        // ① 临时激活锁机页：写 active=true + deadline=now+时长，让锁机页留住且到期自动解锁。
+        // ① 先把违规页面从返回栈里退掉：设置类 App 有多层页面栈，一次 BACK 可能退到
+        //    另一个黑名单页（应用详情→权限页→应用管理…）。连发多次 BACK 把它退到根/桌面，
+        //    再 HOME 压后台。这样解锁后回到的是桌面，不是违规页。
+        //    （ActivityManager.appTasks() 只能拿到自己 app 的 task，清不了第三方，只能靠 BACK。）
+        repeat(6) { runCatching { performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK) } }
+        runCatching { performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME) }
+
+        // ② 临时激活锁机页：CLEAR_TASK 独占新 task。
         LockScreenConfigStore.write(
             this,
             cfg.copy(active = true, deadline = now + seconds * 1000L)
@@ -110,12 +117,21 @@ class FocusAccessibilityService : AccessibilityService() {
         runCatching {
             startActivity(
                 Intent(this, me.rerere.rikkahub.ui.activity.LockScreenActivity::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                        Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             )
         }
 
-        // ② 黑屏已在 escalatingBlockedPageBlackout 里按 doBlackout 开关处理。
+        // ③ 延迟 400ms 等锁机页就位后再真正锁屏：这样解锁回到的前台是锁机页，不是违规页，
+        //    彻底断掉"解锁→违规页→再触发→再锁"的死循环。冷静期状态(R5)已 arm，
+        //    解锁瞬间还会被 receiver 回锁一次，双保险。
+        if (cfg.blackoutOnBlockedPage) {
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                runCatching { me.rerere.rikkahub.focus.CooldownScreenLock.lockNowNow(this) }
+            }, 400L)
+        }
+
+        // ③ 黑屏已在 escalatingBlockedPageBlackout 里按 doBlackout 开关处理。
+        //    顺序：先 HOME 把违规页压后台 → 再锁屏 → 解锁回到的是锁机页/HOME，不是违规页。
     }
 
     /**
