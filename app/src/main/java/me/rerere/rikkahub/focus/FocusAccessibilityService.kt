@@ -31,6 +31,10 @@ class FocusAccessibilityService : AccessibilityService() {
         if (event == null) return
         // 操作录制：把用户操作事件喂给录制器（内部有 active 开关 + 去抖，开销极小）。
         ActionRecorder.onEvent(event)
+
+        // 硬锁：锁机页 active 时，检测到前台不是锁机页/白名单 app 就把它拉回来。
+        enforceLockScreen()
+
         val relevant = event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
             event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED
         if (!relevant) return
@@ -42,4 +46,32 @@ class FocusAccessibilityService : AccessibilityService() {
     }
 
     override fun onInterrupt() = Unit
+
+    /**
+     * 硬锁拉回（2026-12-10）：lock_screen.json active 时，如果前台既不是锁机页
+     * 也不是白名单 app，就把 LockScreenActivity 拉回前台。防 HOME / 切 app 逃跑。
+     * 节流到 800ms，避免事件风暴把系统按崩。
+     */
+    private var lastEnforceAt = 0L
+    private fun enforceLockScreen() {
+        val now = System.currentTimeMillis()
+        if (now - lastEnforceAt < 800L) return
+        if (!LockScreenConfigStore.isLockActive(this)) return
+        val foreground = runCatching {
+            windows.firstOrNull { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION }
+                ?.root?.packageName?.toString()
+        }.getOrNull() ?: return
+
+        val cfg = LockScreenConfigStore.read(this)
+        val allowed = cfg.whitelist + packageName
+        if (foreground in allowed) return
+
+        lastEnforceAt = now
+        runCatching {
+            startActivity(
+                Intent(this, me.rerere.rikkahub.ui.activity.LockScreenActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            )
+        }
+    }
 }

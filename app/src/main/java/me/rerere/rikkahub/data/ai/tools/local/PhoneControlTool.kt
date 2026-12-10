@@ -65,6 +65,13 @@ internal fun buildPhoneControlTool(): Tool = Tool(
           AI 读完就能自己写 workspace py 脚本调本工具的 tap/swipe 复现操作。
           悬浮窗圆点也能开/关录制（点 RK 小球 → 开始/停止录制）。
 
+        独立锁机页（/rikkahub-data/lock_screen.json）：
+        - lockscreen_status：读锁机配置 + 是否激活。
+        - lockscreen_set：改配置。参数 active/title/message/background/deadline_ms/allow_exit/whitelist。
+          只传要改的字段，其余保持原值。active=true 即拉起全屏锁机页。
+        - lockscreen_open：立即拉起锁机页（不改配置，用于测试）。
+        背景图放 /rikkahub-data/images/ 目录，background 填文件名（svg/png/jpg/webp）。
+
         典型用法：先 dump_ui 看结构 → 找目标节点 bounds → tap 中心坐标。
         屏幕坐标与 bounds 同一坐标系（物理像素），不用换算。
     """.trimIndent(),
@@ -77,6 +84,7 @@ internal fun buildPhoneControlTool(): Tool = Tool(
                         "status", "dump_ui", "tap", "long_click", "swipe",
                         "click_text", "click_node_action", "click_id",
                         "record_start", "record_stop", "record_status", "record_read",
+                        "lockscreen_status", "lockscreen_set", "lockscreen_open",
                     ).map { JsonPrimitive(it) }))
                     put("description", "要执行的操作")
                 })
@@ -101,6 +109,16 @@ internal fun buildPhoneControlTool(): Tool = Tool(
                 put("exact", buildJsonObject { put("type", "boolean"); put("description", "click_text 是否精确匹配，默认 true") })
                 put("view_id", buildJsonObject { put("type", "string"); put("description", "click_id 的 resource-id") })
                 put("last_n", buildJsonObject { put("type", "integer"); put("description", "record_read 读最近 N 条，0=全读，默认 200") })
+                put("active", buildJsonObject { put("type", "boolean"); put("description", "lockscreen_set: 是否激活锁机页") })
+                put("title", buildJsonObject { put("type", "string") })
+                put("message", buildJsonObject { put("type", "string") })
+                put("background", buildJsonObject { put("type", "string"); put("description", "背景图文件名（images/ 目录里的 svg/png）") })
+                put("deadline_ms", buildJsonObject { put("type", "integer"); put("description", "到期时刻 epoch ms，0=不过期") })
+                put("allow_exit", buildJsonObject { put("type", "boolean") })
+                put("whitelist", buildJsonObject {
+                    put("type", "array"); put("items", buildJsonObject { put("type", "string") })
+                    put("description", "白名单 app 包名数组")
+                })
             },
             required = listOf("action"),
         )
@@ -169,6 +187,51 @@ internal fun buildPhoneControlTool(): Tool = Tool(
                 }.toString()
             }
 
+            "lockscreen_status" -> lockscreenStatusJson()
+
+            "lockscreen_set" -> {
+                val ctx = appContextForTool()
+                if (ctx == null) {
+                    buildJsonObject { put("ok", false); put("error", "no context") }.toString()
+                } else {
+                    val cur = me.rerere.rikkahub.focus.LockScreenConfigStore.read(ctx)
+                    var next = cur.copy(
+                        active = boolVal("active", cur.active),
+                        title = strVal("title").ifBlank { cur.title },
+                        message = strVal("message").ifBlank { cur.message },
+                        background = if (p.containsKey("background")) strVal("background") else cur.background,
+                        deadline_ms = if (p.containsKey("deadline_ms")) longVal("deadline_ms", 0L) else cur.deadline,
+                        allow_exit = boolVal("allow_exit", cur.allowExit),
+                    )
+                    val wl = p["whitelist"]
+                    if (wl != null) {
+                        val arr = wl as? kotlinx.serialization.json.JsonArray
+                        if (arr != null) {
+                            next = next.copy(
+                                whitelist = arr.map { it.toString().trim('"') }.filter { it.isNotBlank() }
+                            )
+                        }
+                    }
+                    me.rerere.rikkahub.focus.LockScreenConfigStore.write(ctx, next)
+                    me.rerere.rikkahub.focus.LockScreenConfigStore.ensureImagesDir(ctx)
+                    if (next.active) openLockScreen(ctx)
+                    buildJsonObject {
+                        put("ok", true)
+                        put("config", kotlinx.serialization.json.Json.parseToJsonElement(lockscreenConfigJson(next)))
+                        put("workspace_path", me.rerere.rikkahub.focus.LockScreenConfigStore.WORKSPACE_PATH)
+                    }.toString()
+                }
+            }
+
+            "lockscreen_open" -> {
+                val ctx = appContextForTool()
+                if (ctx == null || !openLockScreen(ctx)) {
+                    buildJsonObject { put("ok", false); put("error", "cannot open lockscreen (no context)") }.toString()
+                } else {
+                    buildJsonObject { put("ok", true); put("action", "lockscreen_open") }.toString()
+                }
+            }
+
             else -> buildJsonObject {
                 put("ok", false)
                 put("error", "unknown action: $action")
@@ -194,3 +257,47 @@ private fun statusMapToJson(map: Map<String, Any?>): String = buildJsonObject {
         }
     }
 }.toString()
+
+/** 复用 FocusPolicyEngine 启动时注入的 Context（本地工具无构造参数）。 */
+private fun appContextForTool(): android.content.Context? =
+    me.rerere.rikkahub.focus.FocusPolicyEngine.toolContext()
+
+/** 立即拉起锁机页。返回是否发出 startActivity。 */
+private fun openLockScreen(ctx: android.content.Context): Boolean = runCatching {
+    ctx.startActivity(
+        android.content.Intent(ctx, me.rerere.rikkahub.ui.activity.LockScreenActivity::class.java)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
+    )
+    true
+}.getOrDefault(false)
+
+/** 锁机配置 → JSON 字符串。 */
+private fun lockscreenConfigJson(c: me.rerere.rikkahub.focus.LockScreenConfig): String =
+    buildJsonObject {
+        put("active", c.active)
+        put("deadline", c.deadline)
+        put("title", c.title)
+        put("message", c.message)
+        put("background", c.background)
+        put("allowExit", c.allowExit)
+        put("whitelist", kotlinx.serialization.json.JsonArray(
+            c.whitelist.map { kotlinx.serialization.json.JsonPrimitive(it) }
+        ))
+    }.toString()
+
+/** lockscreen_status 的结果。 */
+private fun lockscreenStatusJson(): String {
+    val ctx = appContextForTool()
+        ?: return buildJsonObject { put("ok", false); put("error", "no context") }.toString()
+    me.rerere.rikkahub.focus.LockScreenConfigStore.ensureExists(ctx)
+    me.rerere.rikkahub.focus.LockScreenConfigStore.ensureImagesDir(ctx)
+    val c = me.rerere.rikkahub.focus.LockScreenConfigStore.read(ctx)
+    return buildJsonObject {
+        put("ok", true)
+        put("active", me.rerere.rikkahub.focus.LockScreenConfigStore.isLockActive(ctx))
+        put("config", kotlinx.serialization.json.Json.parseToJsonElement(lockscreenConfigJson(c)))
+        put("workspace_path", me.rerere.rikkahub.focus.LockScreenConfigStore.WORKSPACE_PATH)
+        put("images_path", me.rerere.rikkahub.focus.LockScreenConfigStore.WORKSPACE_IMAGES_PATH)
+        put("background_exists", me.rerere.rikkahub.focus.LockScreenConfigStore.backgroundFile(ctx, c) != null)
+    }.toString()
+}
