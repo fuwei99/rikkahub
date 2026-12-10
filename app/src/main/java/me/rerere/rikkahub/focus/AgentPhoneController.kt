@@ -148,7 +148,7 @@ object AgentPhoneController {
                 val child = node.getChild(i) ?: continue
                 try {
                     // interactiveOnly：没信号且还有孙子的节点，先看子树有没有可交互内容
-                    val shouldInclude = !interactiveOnly || hasSignal || child.hasInteractiveDescendant(2)
+                    val shouldInclude = !interactiveOnly || hasSignal || hasInteractiveDescendant(child, 2)
                     if (!shouldInclude) continue
                     add(nodeToJson(child, depth + 1, maxDepth, maxNodes, interactiveOnly, truncated, count))
                 } finally {

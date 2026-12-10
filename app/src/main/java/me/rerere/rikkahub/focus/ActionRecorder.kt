@@ -1,6 +1,6 @@
 package me.rerere.rikkahub.focus
 
-import android.accessibilityservice.AccessibilityEvent
+import android.view.accessibility.AccessibilityEvent
 import android.content.Context
 import android.util.Log
 import android.view.accessibility.AccessibilityNodeInfo
@@ -252,7 +252,7 @@ object ActionRecorder {
         return File(recordDir(), name).takeIf { it.exists() }
     }
 
-    private fun recordDir(): File = File(AppPaths.filesDir(appContext ?: return File("."), DIR_NAME))
+    private fun recordDir(): File = File(AppPaths.filesDir(appContext ?: return File(".")), DIR_NAME)
 
     private fun prefs() = appContext?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
