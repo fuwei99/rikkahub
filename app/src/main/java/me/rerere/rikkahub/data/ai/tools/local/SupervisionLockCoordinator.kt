@@ -180,6 +180,38 @@ class SupervisionLockCoordinator(
     }
 
     /**
+     * 撤销某目标上所有**还没落锁**的申诉倒计时。解锁时必须先调它。
+     *
+     * 坑（2026-12-10 实测）：锁定进入申诉倒计时（缓刑期）时，`unlock_*` 只产生一条
+     * UNLOCK 事件，**完全没碰 pending map** —— 那颗「睡到 deadlineAt 再 applyLock」的
+     * job 还挂着。倒计时走完 → 又 append 一条 LOCK 事件 → 事件日志 fold 后一条覆盖
+     * 前一条 → 用户明明在缓刑期内解锁了，到点照样被锁死。
+     *
+     * 所以解锁 = 拆锁 + 拆倒计时：remove pending、cancel job、发 Resolved 让申诉弹窗收起。
+     *
+     * @return 被撤销的申诉条数（0 = 本来就没有待落锁的申诉）
+     */
+    fun cancelPendingConversationLock(conversationId: Uuid): Int =
+        cancelPending(LockTarget.Conversation(conversationId))
+
+    fun cancelPendingPathLock(path: String): Int =
+        normalizeLockedPath(path)?.let { cancelPending(LockTarget.Path(it)) } ?: 0
+
+    private fun cancelPending(target: LockTarget): Int {
+        val hits = pending.values.filter { it.target == target }
+        if (hits.isEmpty()) return 0
+        hits.forEach {
+            pending.remove(it.appealId)
+            it.job?.cancel()
+        }
+        appScope.launch {
+            hits.forEach { eventBus.emit(AppEvent.SupervisionAppealResolved(it.appealId)) }
+        }
+        Log.i(TAG, "cancelPending: $target 撤销 ${hits.size} 条待落锁申诉")
+        return hits.size
+    }
+
+    /**
      * 用户处理完了：提交申诉（[appealText] 非空）或直接拒绝（空串）。
      * 两种情况都**立即落锁**——申诉不是否决权。
      */

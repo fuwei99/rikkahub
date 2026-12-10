@@ -446,6 +446,10 @@ internal fun buildSupervisionAdminTool(
 
                         else -> {
                             val currentSup = settingsStore.settingsFlow.value.supervision
+                            // 解锁前先拆掉还没落锁的申诉倒计时。不拆的话倒计时到点会再
+                            // applyLock 一次，事件日志 fold 后 LOCK 覆盖 UNLOCK →
+                            // 「缓刑期内解锁了，到点又被锁死」（2026-12-10 实测）。
+                            val cancelledAppeals = lockCoordinator.cancelPendingConversationLock(target)
                             // 阶段 B（v2 §3.2）：解锁 = **产生一个 hlc 更大的事件**，
                             // 而不是「算出一个更弱的状态再 bypass 写下去」。
                             //
@@ -477,6 +481,7 @@ internal fun buildSupervisionAdminTool(
                                         "locked_conversations" to now.lockedConversationIds.map { it.toString() },
                                         "active_now" to now.isActiveNow(),
                                         "event_id" to event.id,
+                                        "cancelled_appeals" to cancelledAppeals,
                                         "note" to ("已解锁。本次解锁仅对当前监督时段生效，" +
                                             "下一个时段开始后恢复。" +
                                             if (reason.isNotBlank()) " 理由：$reason" else ""),
@@ -542,6 +547,9 @@ internal fun buildSupervisionAdminTool(
 
                         else -> {
                             val currentSup = settingsStore.settingsFlow.value.supervision
+                            // 同上：解锁路径前先拆掉该前缀上还没落锁的申诉倒计时，
+                            // 否则倒计时到点又 applyLock，fold 后把 UNLOCK 覆盖掉。
+                            val cancelledAppeals = lockCoordinator.cancelPendingPathLock(normalized)
                             // 同上：改为产生 UNLOCK_PATH 事件。
                             //
                             // 注意 target 用 normalize 之后的路径：LOCK_PATH 事件存的也是
@@ -569,6 +577,7 @@ internal fun buildSupervisionAdminTool(
                                         "locked_paths" to now.lockedWorkspacePaths.toList(),
                                         "active_now" to now.isActiveNow(),
                                         "event_id" to event.id,
+                                        "cancelled_appeals" to cancelledAppeals,
                                         "note" to ("已解锁路径。本次解锁仅对当前监督时段生效。" +
                                             if (reason.isNotBlank()) " 理由：$reason" else ""),
                                     )
