@@ -200,8 +200,8 @@ internal fun buildPhoneControlTool(): Tool = Tool(
                         title = strVal("title").ifBlank { cur.title },
                         message = strVal("message").ifBlank { cur.message },
                         background = if (p.containsKey("background")) strVal("background") else cur.background,
-                        deadline_ms = if (p.containsKey("deadline_ms")) longVal("deadline_ms", 0L) else cur.deadline,
-                        allow_exit = boolVal("allow_exit", cur.allowExit),
+                        deadline = if (p.containsKey("deadline_ms")) longVal("deadline_ms", 0L) else cur.deadline,
+                        allowExit = boolVal("allow_exit", cur.allowExit),
                     )
                     val wl = p["whitelist"]
                     if (wl != null) {
