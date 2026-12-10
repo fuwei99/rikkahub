@@ -42,6 +42,25 @@ data class LockScreenConfig(
      * false = 只能等 deadline 或 AI 改 json 解锁（硬锁）。
      */
     val allowExit: Boolean = false,
+
+    /**
+     * 页面黑名单：无障碍检测到前台窗口命中这些 class 子串时立即锁死
+     * （防偷偷进 RikkaHub 应用信息/权限页关无障碍、悬浮窗）。
+     * 匹配 className 或 packageName 包含任意一个子串（大小写不敏感）。
+     * 例：["InstalledAppDetails", "ManageApplications", "AppAndNotificationDashboard",
+     *      "ApplicationInfo", "AppDetails", "Permissions"]
+     * 留空 = 不启用页面拦截。
+     */
+    val blockedPages: List<String> = emptyList(),
+
+    /**
+     * 命中 blockedPages 后是否同时强制黑屏冷静（enforce_blackout）。
+     * true = 锁机页 + 黑屏惩罚；false = 只拉起锁机页。
+     */
+    val blackoutOnBlockedPage: Boolean = true,
+
+    /** 命中页面黑名单时黑屏冷静时长（秒）。 */
+    val blockedPageBlackoutSeconds: Long = 300L,
 ) {
     companion object {
         val DEFAULT_WHITELIST = listOf(
@@ -49,6 +68,7 @@ data class LockScreenConfig(
             "md.obsidian",      // Obsidian（查笔记）
             "com.eusoft.eudic", // 欧路词典
         )
+        // blockedPages 默认空列表——不硬编码任何页面，完全由 AI/用户写 lock_screen.json 配置。
     }
 }
 

@@ -72,6 +72,13 @@ internal fun buildPhoneControlTool(): Tool = Tool(
         - lockscreen_open：立即拉起锁机页（不改配置，用于测试）。
         背景图放 /rikkahub-data/images/ 目录，background 填文件名（svg/png/jpg/webp）。
 
+        ★ 页面黑名单（防偷关权限）：blocked_pages 是 包名/类名子串数组（默认空，不硬编码），
+        由 AI 写 lock_screen.json 决定拦哪些页面。无障碍检测到前台命中就【立即】锁死
+        （拉起锁机页 + 默认强制黑屏 300s），毫秒级，不靠脚本轮询。
+        例：["InstalledAppDetails", "com.android.settings"] 拦应用信息页。
+        匹配的是"包名 类名"包含子串，大小写不敏感。留空数组=关闭页面拦截。
+        配 blackout_on_blocked_page=false 可只弹锁机页不黑屏；blocked_page_blackout_seconds 调时长。
+
         典型用法：先 dump_ui 看结构 → 找目标节点 bounds → tap 中心坐标。
         屏幕坐标与 bounds 同一坐标系（物理像素），不用换算。
     """.trimIndent(),
@@ -118,6 +125,16 @@ internal fun buildPhoneControlTool(): Tool = Tool(
                 put("whitelist", buildJsonObject {
                     put("type", "array"); put("items", buildJsonObject { put("type", "string") })
                     put("description", "白名单 app 包名数组")
+                })
+                put("blocked_pages", buildJsonObject {
+                    put("type", "array"); put("items", buildJsonObject { put("type", "string") })
+                    put("description", "页面黑名单：class/包名子串，命中即锁死（防偷关权限）。留空数组=关闭拦截")
+                })
+                put("blackout_on_blocked_page", buildJsonObject {
+                    put("type", "boolean"); put("description", "命中黑名单页是否同时强制黑屏，默认 true")
+                })
+                put("blocked_page_blackout_seconds", buildJsonObject {
+                    put("type", "integer"); put("description", "命中黑名单页黑屏时长秒，默认 300")
                 })
             },
             required = listOf("action"),
@@ -203,14 +220,17 @@ internal fun buildPhoneControlTool(): Tool = Tool(
                         deadline = if (p.containsKey("deadline_ms")) longVal("deadline_ms", 0L) else cur.deadline,
                         allowExit = boolVal("allow_exit", cur.allowExit),
                     )
-                    val wl = p["whitelist"]
-                    if (wl != null) {
-                        val arr = wl as? kotlinx.serialization.json.JsonArray
-                        if (arr != null) {
-                            next = next.copy(
-                                whitelist = arr.map { it.toString().trim('"') }.filter { it.isNotBlank() }
-                            )
-                        }
+                    fun stringArray(key: String): List<String>? {
+                        val el = p[key] as? kotlinx.serialization.json.JsonArray ?: return null
+                        return el.map { it.toString().trim('"') }.filter { it.isNotBlank() }
+                    }
+                    stringArray("whitelist")?.let { next = next.copy(whitelist = it) }
+                    stringArray("blocked_pages")?.let { next = next.copy(blockedPages = it) }
+                    if (p.containsKey("blackout_on_blocked_page")) {
+                        next = next.copy(blackoutOnBlockedPage = boolVal("blackout_on_blocked_page", cur.blackoutOnBlockedPage))
+                    }
+                    if (p.containsKey("blocked_page_blackout_seconds")) {
+                        next = next.copy(blockedPageBlackoutSeconds = longVal("blocked_page_blackout_seconds", cur.blockedPageBlackoutSeconds))
                     }
                     me.rerere.rikkahub.focus.LockScreenConfigStore.write(ctx, next)
                     me.rerere.rikkahub.focus.LockScreenConfigStore.ensureImagesDir(ctx)
@@ -283,6 +303,11 @@ private fun lockscreenConfigJson(c: me.rerere.rikkahub.focus.LockScreenConfig): 
         put("whitelist", kotlinx.serialization.json.JsonArray(
             c.whitelist.map { kotlinx.serialization.json.JsonPrimitive(it) }
         ))
+        put("blockedPages", kotlinx.serialization.json.JsonArray(
+            c.blockedPages.map { kotlinx.serialization.json.JsonPrimitive(it) }
+        ))
+        put("blackoutOnBlockedPage", c.blackoutOnBlockedPage)
+        put("blockedPageBlackoutSeconds", c.blockedPageBlackoutSeconds)
     }.toString()
 
 /** lockscreen_status 的结果。 */
