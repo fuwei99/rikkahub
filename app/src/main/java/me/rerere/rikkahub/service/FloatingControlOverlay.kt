@@ -43,6 +43,12 @@ class FloatingControlOverlay(private val context: Context) {
     private var menuParams: WindowManager.LayoutParams? = null
     private var menuOpen = false
 
+    /** 悬浮球是否已吸附到边缘（吸附态缩成小球）。 */
+    private var snapped = false
+
+    private val bubbleSizeNormal: Int get() = dp(52)
+    private val bubbleSizeSnapped: Int get() = dp(30)
+
     fun canDraw(): Boolean = try {
         Settings.canDrawOverlays(context)
     } catch (_: Throwable) {
@@ -55,8 +61,10 @@ class FloatingControlOverlay(private val context: Context) {
         mainHandler.post {
             if (bubbleView != null) return@post
             val bubble = buildBubble()
+            snapped = true // 初始就吸附在右边
+            val size = bubbleSizeSnapped
             val params = WindowManager.LayoutParams(
-                dp(52), dp(52),
+                size, size,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                     WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
@@ -64,7 +72,7 @@ class FloatingControlOverlay(private val context: Context) {
                 PixelFormat.TRANSLUCENT,
             ).apply {
                 gravity = Gravity.TOP or Gravity.START
-                x = context.resources.displayMetrics.widthPixels - dp(60)
+                x = context.resources.displayMetrics.widthPixels - size - dp(2)
                 y = (context.resources.displayMetrics.heightPixels * 0.35f).toInt()
             }
             try {
@@ -116,20 +124,68 @@ class FloatingControlOverlay(private val context: Context) {
                 MotionEvent.ACTION_MOVE -> {
                     val dx = (ev.rawX - downX).toInt()
                     val dy = (ev.rawY - downY).toInt()
-                    if (kotlin.math.abs(dx) > 8 || kotlin.math.abs(dy) > 8) moved = true
-                    p.x = startX + dx
-                    p.y = startY + dy
+                    if (kotlin.math.abs(dx) > 8 || kotlin.math.abs(dy) > 8) {
+                        if (!moved) {
+                            // 开始拖动：从小球恢复到大球，好抓
+                            moved = true
+                            snapped = false
+                            p.width = bubbleSizeNormal
+                            p.height = bubbleSizeNormal
+                            // 保持球心不变，修正左上角偏移
+                            p.x = startX - (bubbleSizeNormal - bubbleSizeSnapped) / 2
+                            p.y = startY - (bubbleSizeNormal - bubbleSizeSnapped) / 2
+                        }
+                    }
+                    if (moved) {
+                        p.x = startX - (bubbleSizeNormal - bubbleSizeSnapped) / 2 + dx
+                        p.y = startY - (bubbleSizeNormal - bubbleSizeSnapped) / 2 + dy
+                    }
                     runCatching { windowManager.updateViewLayout(v, p) }
                     true
                 }
                 MotionEvent.ACTION_UP -> {
-                    if (!moved) toggleMenu()
+                    if (moved) {
+                        // 松手吸附：按球心离哪边近就贴哪边，缩到边缘小半露。
+                        snapToEdge(v, p)
+                    } else {
+                        toggleMenu()
+                    }
                     true
                 }
                 else -> false
             }
         }
         return dot
+    }
+
+    /**
+     * 松手后把悬浮球吸附到屏幕左/右边缘：贴边后小球大部分露在外面（不藏起来），
+     * y 限制在屏幕内（留状态栏/导航栏余量）。
+     */
+    private fun snapToEdge(view: View, p: WindowManager.LayoutParams) {
+        val w = context.resources.displayMetrics.widthPixels
+        val h = context.resources.displayMetrics.heightPixels
+        val size = bubbleSizeSnapped
+        val margin = dp(2)
+        val centerX = p.x + p.width / 2
+        val toLeft = centerX < w / 2
+        snapped = true
+        p.width = size
+        p.height = size
+        p.x = if (toLeft) margin else w - size - margin
+        p.y = p.y.coerceIn(dp(48), (h - size - dp(48)).coerceAtLeast(dp(48)))
+        runCatching { windowManager.updateViewLayout(view, p) }
+    }
+
+    /** 重建悬浮球（从意外状态/拖飞后自愈），位置回到右上。 */
+    private fun resetBubble() {
+        mainHandler.post {
+            closeMenu()
+            bubbleView?.let { runCatching { windowManager.removeView(it) } }
+            bubbleView = null
+            bubbleParams = null
+            show()
+        }
     }
 
     private fun toggleMenu() {
@@ -149,8 +205,16 @@ class FloatingControlOverlay(private val context: Context) {
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = (bp.x - dp(170)).coerceAtLeast(0)
-            y = bp.y + dp(56)
+            val w = context.resources.displayMetrics.widthPixels
+            val menuW = dp(230)
+            val bubbleCenter = bp.x + bp.width / 2
+            // 球在左半屏 → 菜单放右边；球在右半屏 → 菜单放左边，都不出屏。
+            x = if (bubbleCenter < w / 2) {
+                (bp.x + bp.width + dp(4)).coerceAtMost(w - menuW - dp(4))
+            } else {
+                (bp.x - menuW - dp(4)).coerceAtLeast(dp(4))
+            }
+            y = bp.y.coerceIn(dp(48), (context.resources.displayMetrics.heightPixels - dp(200)).coerceAtLeast(dp(48)))
         }
         try {
             windowManager.addView(menu, params)
@@ -200,10 +264,13 @@ class FloatingControlOverlay(private val context: Context) {
             toast("录制历史已清空")
             refreshMenu()
         })
-        box.addView(menuButton(if (isShowing()) "✖ 收起悬浮窗" else "显示悬浮窗") {
-            if (isShowing()) hide() else show()
+        box.addView(menuButton("↻ 重置悬浮球位置") {
+            // 悬浮球如果被拖到奇怪位置或窗口意外丢失，重建它（自愈，不自杀）。
+            resetBubble()
+            toast("悬浮球已重置到右上角")
+            refreshMenu()
         })
-        box.addView(menuLine("点圆点开/关 · 拖动圆点换位"))
+        box.addView(menuLine("点圆点开/关 · 拖动圆点换位 · 悬浮球常驻不可彻底隐藏"))
         return box
     }
 
