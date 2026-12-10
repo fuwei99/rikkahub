@@ -158,6 +158,15 @@ internal fun buildSupervisionAdminTool(
             Focus lock actions control the on-device AccessibilityService. The service must
             first be enabled by the user in Android settings. Phase 1 supports the HOME-action
             interceptor and temporary package grants; overlay UI is intentionally not enabled yet.
+
+            `enforce_blackout` is the physical punish button: it immediately locks the screen
+            via device-admin lockNow() and re-locks on every unlock for `duration_seconds`
+            (default 3600, max 86400). The absolute deadline is persisted to
+            focus_lock.json runtime.cooldownUntil AND SharedPreferences — rebooting or
+            killing the app mid-blackout does NOT skip it; on boot the remaining time is
+            restored. `cancel_blackout` ends it early. This is independent of supervision
+            windows (works 24/7) and does NOT require the accessibility service, only
+            device-admin permission. Use it for serious violations, not for trivial stuff.
         """.trimIndent() + unlockSection,
         parameters = {
             InputSchema.Obj(
@@ -228,6 +237,11 @@ internal fun buildSupervisionAdminTool(
                         put("type", "integer")
                         put("description", "Temporary whitelist duration; must be greater than zero.")
                     })
+                    put("duration_seconds", buildJsonObject {
+                        put("type", "integer")
+                        put("description", "enforce_blackout 的冷静期秒数。1..86400，默认 3600（1小时）。" +
+                            "截止时刻落盘，重启/关机只要没到期就继续回锁。")
+                    })
                 },
                 required = listOf("action"),
             )
@@ -239,6 +253,7 @@ internal fun buildSupervisionAdminTool(
             val active = params["active"]?.jsonPrimitive?.contentOrNull?.toBooleanStrictOrNull()
             val packageName = params["package"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
             val durationMinutes = params["duration_minutes"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 0
+            val durationSeconds = params["duration_seconds"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 3600L
 
             val result: Map<String, Any?> = when {
                 action !in allowedActions -> mapOf(
@@ -305,6 +320,33 @@ internal fun buildSupervisionAdminTool(
                         "mode=whitelist 时只有白名单在说话（黑名单失效），mode=blacklist 时反之；" +
                             "never_block_packages 是两种模式都放行的保险丝。" +
                             "last_resolved_foreground / recent_decisions 反映实际判定结果，可用于排查误拦。",
+                    )
+                }
+
+                action == ACTION_ENFORCE_BLACKOUT -> {
+                    val durationMs = (durationSeconds * 1000L)
+                        .coerceIn(1L, me.rerere.rikkahub.focus.CooldownScreenLock.MAX_COOLDOWN_MILLIS)
+                    val screenLocked = FocusPolicyEngine.enforceBlackout(durationMs)
+                    buildMap<String, Any?> {
+                        put("success", true)
+                        put("action", "enforce_blackout")
+                        put("duration_seconds", durationMs / 1000L)
+                        put("cooldown_until", FocusPolicyEngine.diagnosticsSnapshot()["cooldown_until"])
+                        put("screen_locked", screenLocked)
+                        put(
+                            "note",
+                            "已落盘：截止时刻在 focus_lock.json runtime.cooldownUntil。" +
+                                if (!screenLocked) "（设备管理权限未激活，锁屏未生效 —— 去权限管理里开设备管理权限）" else "",
+                        )
+                    }
+                }
+
+                action == ACTION_CANCEL_BLACKOUT -> {
+                    FocusPolicyEngine.cancelBlackout()
+                    mapOf(
+                        "success" to true,
+                        "action" to "cancel_blackout",
+                        "note" to "冷静期已清除，focus_lock.json runtime.cooldownUntil 归零。",
                     )
                 }
 
@@ -702,6 +744,14 @@ private const val ACTION_GRANT_TEMPORARY_WHITELIST = "grant_temporary_whitelist"
 private const val ACTION_GRANT_TEMPORARY_BLACKLIST = "grant_temporary_blacklist"
 private const val ACTION_GET_FOCUS_STATUS = "get_focus_status"
 
+/**
+ * 强制执行一段黑屏冷静期（2026-12-10）：立即锁屏 + 时长内解锁即回锁。
+ * 时长由调用方指定，截止时刻落盘（focus_lock.json runtime + SharedPreferences），
+ * 防关机跳过。守门员与 admin 定时任务都可用。
+ */
+private const val ACTION_ENFORCE_BLACKOUT = "enforce_blackout"
+private const val ACTION_CANCEL_BLACKOUT = "cancel_blackout"
+
 /** 守门员：全部 action。 */
 private val GRANTOR_ACTIONS = listOf(
     ACTION_EXPORT,
@@ -714,6 +764,8 @@ private val GRANTOR_ACTIONS = listOf(
     ACTION_GRANT_TEMPORARY_WHITELIST,
     ACTION_GRANT_TEMPORARY_BLACKLIST,
     ACTION_GET_FOCUS_STATUS,
+    ACTION_ENFORCE_BLACKOUT,
+    ACTION_CANCEL_BLACKOUT,
 )
 
 /**
@@ -727,6 +779,8 @@ private val SCHEDULE_ACTIONS = listOf(
     ACTION_LOCK_PATH,
     ACTION_SET_FOCUS_LOCK_STATE,
     ACTION_GET_FOCUS_STATUS,
+    ACTION_ENFORCE_BLACKOUT,
+    ACTION_CANCEL_BLACKOUT,
 )
 
 private fun File.listFilesSummary(): String =

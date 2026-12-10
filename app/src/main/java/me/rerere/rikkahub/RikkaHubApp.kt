@@ -187,6 +187,8 @@ class RikkaHubApp : Application() {
         startSupervisionWatcher()
         startFocusLockWatcher()
         // 锁机冷静期（2026-11-25）：注册 USER_PRESENT 监听（进程启动时恢复未过期冷静期）
+        // API 强制黑屏冷静（enforce_blackout）需要一个不依赖无障碍服务的 Context。
+        me.rerere.rikkahub.focus.FocusPolicyEngine.injectedContext = this
         runCatching { me.rerere.rikkahub.focus.CooldownScreenLock.attach(this) }
             .onFailure { Log.w(TAG, "CooldownScreenLock.attach failed", it) }
         bootStage("before startFocusRuntimeMirror")

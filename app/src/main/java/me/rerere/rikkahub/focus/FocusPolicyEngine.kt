@@ -113,6 +113,16 @@ object FocusPolicyEngine {
     private var appContext: Context? = null
 
     /**
+     * Application 启动时显式注入的 Context（2026-12-10）。
+     * 用于 enforce_blackout 这类「无障碍服务还没连上也要能锁屏」的 API 调用。
+     */
+    @Volatile
+    var injectedContext: Context? = null
+
+    /** 给 supervision_admin 用的 Context：优先无障碍给的，退回启动时注入的。 */
+    fun toolContext(): Context? = appContext ?: injectedContext
+
+    /**
      * 当前是否身处**监督时段**（由 RikkaHubApp 从 `supervision.schedules` 算出后灌进来）。
      *
      * 默认 **true** = 拿不到监督时段信息时**保持旧行为**（助手锁 24 小时生效）。
@@ -340,9 +350,35 @@ object FocusPolicyEngine {
             "cooldown_active" to CooldownScreenLock.isActive(),
             "cooldown_remaining_ms" to CooldownScreenLock.remainingMillis(),
             "cooldown_count_total" to cooldownCountTotal,
+            "cooldown_until" to CooldownScreenLock.cooldownUntilMillis(),
             "device_admin_active" to (appContext?.let { CooldownScreenLock.isDeviceAdminActive(it) } ?: false),
             "recent_decisions" to recentDecisions.toList(),
         )
+    }
+
+    /**
+     * 强制执行一段「黑屏冷静期」：立即锁屏，并在 [durationMs] 内每次解锁都被回锁。
+     *
+     * 与违规触发的冷静期共用同一套 [CooldownScreenLock] 状态（同一时间戳、同一落盘），
+     * 所以 API 强制的冷静期与自动惩罚冷静期不会互相覆盖 —— 后触发的会把截止点推后。
+     *
+     * @return 锁屏是否真的发出（设备管理权限有效）。截止时刻无论锁屏成功与否都已落盘。
+     */
+    fun enforceBlackout(durationMs: Long): Boolean {
+        val ctx = toolContext() ?: return false
+        val effective = durationMs.coerceIn(1L, CooldownScreenLock.MAX_COOLDOWN_MILLIS)
+        val until = System.currentTimeMillis() + effective
+        val locked = CooldownScreenLock.enforceUntil(ctx, until)
+        recordDecision("api-blackout:${effective}ms")
+        persistRuntime(force = true)
+        return locked
+    }
+
+    /** 提前结束当前冷静期（合法解锁 / 外部撤销）。 */
+    fun cancelBlackout() {
+        CooldownScreenLock.cancel(toolContext())
+        recordDecision("api-blackout-cancel")
+        persistRuntime(force = true)
     }
 
     /**
@@ -638,6 +674,7 @@ object FocusPolicyEngine {
             cooldownActive = CooldownScreenLock.isActive(),
             cooldownRemainingMs = CooldownScreenLock.remainingMillis(),
             cooldownCountTotal = cooldownCountTotal,
+            cooldownUntil = CooldownScreenLock.cooldownUntilMillis(),
             deviceAdminActive = appContext?.let { CooldownScreenLock.isDeviceAdminActive(it) } ?: false,
             lastLaunchPackage = lastLaunchPackage,
             lastLaunchAt = lastLaunchAt,

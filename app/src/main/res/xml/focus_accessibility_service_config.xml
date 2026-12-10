@@ -5,13 +5,21 @@
   2026-08-20 之前只看 AccessibilityEvent.packageName，导致输入法/系统弹窗的包名
   被当成前台应用，白名单形同虚设（详见 bugs/2026-08-20_focus-lock白名单失效全App被弹回.md）。
 
-  notificationTimeout=200：合并窗口抖动，避免一次 App 启动触发多轮判定。
+  2026-12-10 扩权（个人设备，最大权限范围）：
+  - canPerformGestures：dispatchGesture 模拟点击 / 滑动的前提；
+  - flagReportViewIds：dump_ui 能拿到 resource-id，AI 定位控件更准；
+  - flagRequestEnhancedWebAccessibility：WebView / Chrome 内也能拿到完整节点树；
+  - flagIncludeNotImportantViews：不漏掉自定义 View；
+  - typeViewClicked/TextChanged 等：让交互事件也能触发（UI 抓取用 rootInActiveWindow，
+    这里扩事件类型只是让服务别漏掉界面变化）。
+  - notificationTimeout=50：UI 抓取要快，锁机判定去抖仍在 FocusPolicyEngine 里做。
 -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
-  android:accessibilityEventTypes="typeWindowStateChanged|typeWindowsChanged"
-  android:accessibilityFeedbackType="feedbackGeneric"
-  android:accessibilityFlags="flagDefault|flagRetrieveInteractiveWindows|flagIncludeNotImportantViews"
+  android:accessibilityEventTypes="typeWindowStateChanged|typeWindowsChanged|typeViewClicked|typeViewFocused|typeViewTextChanged|typeViewScrollStateChanged|typeNotificationStateChanged"
+  android:accessibilityFeedbackType="feedbackGeneric|feedbackVisual"
+  android:accessibilityFlags="flagDefault|flagRetrieveInteractiveWindows|flagIncludeNotImportantViews|flagReportViewIds|flagRequestEnhancedWebAccessibility"
+  android:canPerformGestures="true"
   android:canRetrieveWindowContent="true"
   android:description="@string/focus_accessibility_service_description"
-  android:notificationTimeout="200"
+  android:notificationTimeout="50"
   android:settingsActivity="me.rerere.rikkahub.RouteActivity" />

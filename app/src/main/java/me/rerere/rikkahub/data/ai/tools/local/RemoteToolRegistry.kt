@@ -72,6 +72,7 @@ private const val GROUP_NOTIFY = "notify"
 private const val GROUP_DEVICE = "device"
 private const val GROUP_CONVERSATION = "conversation"
 private const val GROUP_WORKSPACE = "workspace"
+private const val GROUP_PHONE = "phone"
 
 private const val ACTION_LOCK_CONVERSATION = "lock_conversation"
 private const val ACTION_UNLOCK_CONVERSATION = "unlock_conversation"
@@ -190,6 +191,7 @@ class RemoteToolRegistry(
             localTools.notificationTool,
             localTools.rikkahubApiTool,
             chatHistoryTool,
+            buildPhoneControlTool(),
         ).associateBy { it.name }
     }
 
@@ -406,6 +408,7 @@ class RemoteToolRegistry(
         "get_screen_time" -> GROUP_SCREEN_TIME
         "notify_toast" -> GROUP_NOTIFY
         "chat_history" -> GROUP_CONVERSATION
+        PHONE_CONTROL_TOOL_NAME -> GROUP_PHONE
         else -> GROUP_DEVICE
     }
 

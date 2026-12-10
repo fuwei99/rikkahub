@@ -40,8 +40,11 @@ object CooldownScreenLock {
     private const val PREFS = "focus_cooldown"
     private const val KEY_UNTIL = "cooldown_until"
 
-    /** 冷静期时长：60 秒（锁一分钟冷静冷静）。 */
+    /** 默认冷静期时长：60 秒（锁一分钟冷静冷静）。 */
     const val COOLDOWN_MILLIS: Long = 60_000L
+
+    /** 冷静期时长硬上限：24 小时（防止手滑设成天文数字把手机锁死一天）。 */
+    const val MAX_COOLDOWN_MILLIS: Long = 24 * 60 * 60 * 1000L
 
     /** 冷静期截止时刻（epoch ms）。0 = 不在冷静期。 */
     @Volatile
@@ -82,17 +85,26 @@ object CooldownScreenLock {
     }
 
     /**
-     * 触发冷静期：立即锁屏并开始 60 秒回锁窗口。
+     * 触发冷静期：立即锁屏并开始回锁窗口。
+     *
+     * @param durationMs 冷静期时长，<=0 时用默认 60s，超过 [MAX_COOLDOWN_MILLIS] 会被夹住。
+     *   截止时刻（绝对 epoch ms）落 SharedPreferences：进程被杀 / 关机重启后只要没到期，
+     *   [attach] 会恢复并继续回锁 —— 这就是「防关机跳过」的落盘保证。
      *
      * @return true = 锁屏已发出且设备管理权限有效；false = 冷静期已就位但锁屏失败
      *   （多半是没激活设备管理权限 —— 此时锁机本身仍然不解除，照常拦截）
      */
-    fun trigger(context: Context): Boolean {
+    fun trigger(context: Context, durationMs: Long = COOLDOWN_MILLIS): Boolean {
         val ctx = context.applicationContext
         appContext = ctx
         ensureReceiver(ctx)
 
-        val until = System.currentTimeMillis() + COOLDOWN_MILLIS
+        val effective = when {
+            durationMs <= 0L -> COOLDOWN_MILLIS
+            durationMs > MAX_COOLDOWN_MILLIS -> MAX_COOLDOWN_MILLIS
+            else -> durationMs
+        }
+        val until = System.currentTimeMillis() + effective
         cooldownUntil = until
         runCatching {
             ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -100,7 +112,25 @@ object CooldownScreenLock {
         }
 
         val locked = lockNow(ctx)
-        Log.w(TAG, "cooldown triggered: until=$until locked=$locked")
+        Log.w(TAG, "cooldown triggered: duration=$effective until=$until locked=$locked")
+        return locked
+    }
+
+    /**
+     * 显式设置冷静期截止时刻（给 supervision_admin.enforce_blackout 用）。
+     * 与 [trigger] 的差别：这里由调用方算出绝对截止点，便于 API 指定「锁 30 分钟」。
+     */
+    fun enforceUntil(context: Context, until: Long): Boolean {
+        val ctx = context.applicationContext
+        appContext = ctx
+        ensureReceiver(ctx)
+        cooldownUntil = until
+        runCatching {
+            ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().putLong(KEY_UNTIL, until).apply()
+        }
+        val locked = lockNow(ctx)
+        Log.w(TAG, "blackout enforced: until=$until locked=$locked")
         return locked
     }
 

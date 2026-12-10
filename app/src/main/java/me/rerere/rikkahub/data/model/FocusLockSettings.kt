@@ -149,6 +149,14 @@ data class FocusRuntimeState(
     /** 冷静期累计触发次数。 */
     val cooldownCountTotal: Int = 0,
 
+    /**
+     * 冷静期绝对截止时刻（epoch ms）。0 = 没有冷静期。
+     *
+     * 落进 focus_lock.json 是为了「防关机跳过」可被外部核查：
+     * 只要这个时间戳还在未来，进程重启后 CooldownScreenLock.attach 会自动恢复回锁。
+     */
+    val cooldownUntil: Long = 0L,
+
     /** 设备管理权限是否已激活（冷静期能否真的锁屏）。 */
     val deviceAdminActive: Boolean = false,
 
