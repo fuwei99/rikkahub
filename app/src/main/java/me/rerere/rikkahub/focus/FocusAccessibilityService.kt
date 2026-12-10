@@ -57,8 +57,10 @@ class FocusAccessibilityService : AccessibilityService() {
     /**
      * 页面黑名单拦截：前台窗口命中 lock_screen.json.blockedPages 就锁死。
      *
-     * 只拦"应用信息/应用详情/权限管理"页，不拦无障碍设置页（那是自救入口）。
-     * 命中后 ①拉起锁机页 ②可选强制黑屏冷静。节流 1s 防事件风暴。
+     * 拦什么页面完全由 json 的 blockedPages 决定（包名/类名子串）。
+     * 当前配置含无障碍设置页 = 连"改权限"的路一起封（防偷关到底）。
+     * ⚠️ 代价：真丢了权限也进不去设置页自救，只能重启/ADB。用户已知悉并选了这个强度。
+     * 命中后 ①拉起锁机页 ②递进黑屏(20/30/60s) ③记事件日志。节流 1s 防事件风暴。
      */
     private var lastBlockedPageAt = 0L
     private fun checkBlockedPage(event: AccessibilityEvent) {
@@ -86,16 +88,21 @@ class FocusAccessibilityService : AccessibilityService() {
         if (!hit) return
 
         lastBlockedPageAt = now
-        android.util.Log.w("FocusAccessibilityService", "blocked page detected: $pkg/$cls")
+        val matchedNeedle = cfg.blockedPages.firstOrNull { it.isNotBlank() && hay.contains(it.lowercase()) }.orEmpty()
+        android.util.Log.w("FocusAccessibilityService", "blocked page detected: $pkg/$cls (matched=$matchedNeedle)")
+        // 写进持久事件日志（get_focus 的 recent_decisions / focus_events.log 都能看到）
+        me.rerere.rikkahub.focus.FocusPolicyEngine.logFocusEvent(
+            "blocked-page: pkg=$pkg cls=$cls matched=$matchedNeedle"
+        )
 
-        val seconds = if (cfg.blackoutOnBlockedPage) {
-            cfg.blockedPageBlackoutSeconds.coerceIn(1L, 86_400L)
-        } else {
-            60L // 不黑屏也要锁机页至少留 60s
-        }
+        // 递进惩罚：2 分钟内第1次20s / 第2次30s / 第3次+60s（上限），记进 get_focus 日志。
+        // baseline 取 json 的 blockedPageBlackoutSeconds（默认 20）。
+        val baseline = cfg.blockedPageBlackoutSeconds.coerceIn(1L, 60L)
+        val seconds = FocusPolicyEngine.escalatingBlockedPageBlackout(
+            baseline, doBlackout = cfg.blackoutOnBlockedPage
+        )
 
         // ① 临时激活锁机页：写 active=true + deadline=now+时长，让锁机页留住且到期自动解锁。
-        //    别用内存态——锁机页 1s 轮询读 json，内存标记会被 active=false 覆盖后 finish。
         LockScreenConfigStore.write(
             this,
             cfg.copy(active = true, deadline = now + seconds * 1000L)
@@ -108,10 +115,7 @@ class FocusAccessibilityService : AccessibilityService() {
             )
         }
 
-        // ② 强制黑屏冷静（设备管理器锁屏 + 时长内解锁即回锁，防关机跳过）
-        if (cfg.blackoutOnBlockedPage) {
-            FocusPolicyEngine.enforceBlackout(seconds * 1000L)
-        }
+        // ② 黑屏已在 escalatingBlockedPageBlackout 里按 doBlackout 开关处理。
     }
 
     /**

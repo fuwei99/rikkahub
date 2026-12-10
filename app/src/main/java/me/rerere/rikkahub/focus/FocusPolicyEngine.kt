@@ -374,6 +374,45 @@ object FocusPolicyEngine {
         return locked
     }
 
+    /**
+     * 页面黑名单命中的递进惩罚（2026-12-11）：
+     * 2 分钟滑动窗口内第 1 次=20s，第 2 次=30s，第 3 次及以上=60s（上限）。
+     * 触发时刻落 SharedPreferences（不污染 lock_screen.json），重启不清零窗口内计数。
+     * 每次都记进 recent_decisions（get_focus_status / focus_lock.json runtime 可见）。
+     *
+     * @param baselineSeconds json 里配的基础时长（默认 20），阶梯在它之上递进。
+     * @return 本次实际执行的黑屏秒数。
+     */
+    fun escalatingBlockedPageBlackout(baselineSeconds: Long, doBlackout: Boolean = true): Long {
+        val ctx = toolContext()
+        val windowMs = 2 * 60 * 1000L
+        val now = System.currentTimeMillis()
+        val prefs = ctx?.getSharedPreferences("focus_blocked_pages", android.content.Context.MODE_PRIVATE)
+        val history = mutableListOf<Long>()
+        if (prefs != null) {
+            val raw = prefs.getString("hits", null).orEmpty()
+            raw.split(',').forEach { t ->
+                t.toLongOrNull()?.let { if (now - it <= windowMs) history.add(it) }
+            }
+        }
+        val nth = history.size + 1
+        val seconds = when {
+            nth <= 1 -> baselineSeconds.coerceIn(1L, 60L)
+            nth == 2 -> maxOf(baselineSeconds, 30L).coerceAtMost(60L)
+            else -> 60L
+        }.coerceIn(1L, 60L)
+
+        history.add(now)
+        prefs?.edit()?.putString("hits", history.joinToString(","))?.apply()
+
+        recordDecision("blocked-page-hit#$nth:${seconds}s")
+        if (doBlackout && ctx != null) {
+            CooldownScreenLock.enforceUntil(ctx, now + seconds * 1000L)
+        }
+        persistRuntime(force = true)
+        return seconds
+    }
+
     /** 提前结束当前冷静期（合法解锁 / 外部撤销）。 */
     fun cancelBlackout() {
         CooldownScreenLock.cancel(toolContext())
@@ -604,10 +643,26 @@ object FocusPolicyEngine {
         appContext?.let { CooldownScreenLock.cancel(it) }
     }
 
+    /** 供外部（无障碍服务等）写一条持久事件日志。 */
+    fun logFocusEvent(entry: String) = recordDecision(entry)
+
     private fun recordDecision(entry: String) {
+        val now = System.currentTimeMillis()
         synchronized(stateLock) {
-            recentDecisions.addLast("${System.currentTimeMillis()}:$entry")
+            recentDecisions.addLast("$now:$entry")
             while (recentDecisions.size > 20) recentDecisions.removeFirst()
+        }
+        // 落一份文本事件日志，AI/人都能直接 grep（get_focus 的 recent_decisions 只有内存20条，
+        // 进程重启就没了；这份日志持久）。放 /rikkahub-data，workspace 侧可读。
+        toolContext()?.let { ctx ->
+            runCatching {
+                val dir = me.rerere.rikkahub.data.files.AppPaths.filesDir(ctx)
+                val ts = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.getDefault())
+                    .format(java.util.Date(now))
+                java.io.File(dir, "focus_events.log").appendText(
+                    "$ts  $entry\n", Charsets.UTF_8
+                )
+            }.onFailure { Log.w(TAG, "append focus_events.log failed", it) }
         }
     }
 
