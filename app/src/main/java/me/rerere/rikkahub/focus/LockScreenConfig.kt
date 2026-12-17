@@ -18,6 +18,19 @@ import java.io.File
  */
 @JsonIgnoreUnknownKeys
 @Serializable
+data class BlockedPageRule(
+    /** 规则名（仅日得/排查用）。 */
+    val name: String = "",
+    /** 包名子串（任一命中）。空 = 不限。 */
+    val packages: List<String> = emptyList(),
+    /** 类名子串（任一命中）。空 = 不限。 */
+    val classes: List<String> = emptyList(),
+    /** 页面可见文字子串（任一命中）。空 = 不限。 */
+    val keywords: List<String> = emptyList(),
+)
+
+@JsonIgnoreUnknownKeys
+@Serializable
 data class LockScreenConfig(
     /** 锁机页是否激活。AI/定时任务置 true 拉起，置 false 关闭。 */
     val active: Boolean = false,
@@ -61,6 +74,16 @@ data class LockScreenConfig(
 
     /** 命中页面黑名单时黑屏冷静时长（秒）。 */
     val blockedPageBlackoutSeconds: Long = 300L,
+
+    /**
+     * 规则式页面拦截（2026-12-17）：每条规则 = 包名/类名/页面文字关键词 三个维度，全部由
+     * lock_screen.json 配置（代码里不写死任何词/页面）。
+     * - 同一维度内是「任一子串命中」（大小写不敏感）；
+     * - 非空维度之间是「AND」；空维度 = 不限；三维全空 = 该规则无效；
+     * - keywords 拿无障碍 dump 到的页面可见文字（text + contentDescription）来匹；
+     * - 与 blockedPages（老的包名/类名子串列表）任一命中都锁。
+     */
+    val blockedPageRules: List<BlockedPageRule> = emptyList(),
 ) {
     companion object {
         val DEFAULT_WHITELIST = listOf(
@@ -68,7 +91,8 @@ data class LockScreenConfig(
             "md.obsidian",      // Obsidian（查笔记）
             "com.eusoft.eudic", // 欧路词典
         )
-        // blockedPages 默认空列表——不硬编码任何页面，完全由 AI/用户写 lock_screen.json 配置。
+        // blockedPages / blockedPageRules 默认均为空——不硬编码任何页面、开关或词，
+        // 锁什么、怎么匹配完全由 lock_screen.json 数据决定。
     }
 }
 

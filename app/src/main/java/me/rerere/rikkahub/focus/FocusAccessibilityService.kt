@@ -67,7 +67,7 @@ class FocusAccessibilityService : AccessibilityService() {
         val now = System.currentTimeMillis()
         if (now - lastBlockedPageAt < 1000L) return
         val cfg = LockScreenConfigStore.read(this)
-        if (cfg.blockedPages.isEmpty()) return
+        if (cfg.blockedPages.isEmpty() && cfg.blockedPageRules.isEmpty()) return
 
         val cls = event.className?.toString().orEmpty()
         val pkg = event.packageName?.toString().orEmpty()
@@ -78,21 +78,42 @@ class FocusAccessibilityService : AccessibilityService() {
             val fgCls = w?.root?.className?.toString().orEmpty()
             Pair(fgPkg.ifBlank { pkg }, fgCls.ifBlank { cls })
         }.getOrDefault(Pair(pkg, cls))
+        val fgPkg = fg.first
+        val fgCls = fg.second
 
-        // 匹配规则完全由 json 的 blockedPages 决定——包名或类名命中任意子串即拦。
-        // 不硬编码任何"必须是设置app"的判断，AI 想屏蔽哪个页面就写哪个页面的特征串。
-        val hay = "${fg.first} ${fg.second} $pkg $cls".lowercase()
-        val hit = cfg.blockedPages.any { needle ->
-            needle.isNotBlank() && hay.contains(needle.lowercase())
+        // 匹配规则完全由 json 决定，代码里不写死任何页面/词。
+        // ① 老 blockedPages：包名或类名命中任一子串即拦。
+        val compHay = "$fgPkg $fgCls $pkg $cls".lowercase()
+        var matchedNeedle = cfg.blockedPages.firstOrNull { it.isNotBlank() && compHay.contains(it.lowercase()) }.orEmpty()
+        // ② blockedPageRules：包名/类名/页面文字关键词 三维度，非空维度 AND，同维 OR。
+        //    关键词匹的是 dump 到的前台窗口可见文字（text+contentDescription）。
+        if (matchedNeedle.isEmpty()) {
+            var pageText: String? = null
+            fun text(): String = pageText ?: dumpVisibleText(event).also { pageText = it }
+            fun anyHit(list: List<String>, hay: String) =
+                list.any { it.isNotBlank() && hay.contains(it.lowercase()) }
+            val hitRule = cfg.blockedPageRules.firstOrNull { r ->
+                val hasPkg = r.packages.any { it.isNotBlank() }
+                val hasCls = r.classes.any { it.isNotBlank() }
+                val hasKw = r.keywords.any { it.isNotBlank() }
+                if (!hasPkg && !hasCls && !hasKw) return@firstOrNull false
+                if (hasPkg && !anyHit(r.packages, fgPkg.lowercase())) return@firstOrNull false
+                if (hasCls && !anyHit(r.classes, fgCls.lowercase())) return@firstOrNull false
+                if (hasKw && !anyHit(r.keywords, text().lowercase())) return@firstOrNull false
+                true
+            }
+            if (hitRule != null) {
+                matchedNeedle = (if (hitRule.name.isNotBlank()) hitRule.name else "rule") +
+                    "(pkg=${hitRule.packages},cls=${hitRule.classes},kw=${hitRule.keywords})"
+            }
         }
-        if (!hit) return
+        if (matchedNeedle.isEmpty()) return
 
         lastBlockedPageAt = now
-        val matchedNeedle = cfg.blockedPages.firstOrNull { it.isNotBlank() && hay.contains(it.lowercase()) }.orEmpty()
         android.util.Log.w("FocusAccessibilityService", "blocked page detected: $pkg/$cls (matched=$matchedNeedle)")
         // 写进持久事件日志（get_focus 的 recent_decisions / focus_events.log 都能看到）
         me.rerere.rikkahub.focus.FocusPolicyEngine.logFocusEvent(
-            "blocked-page: pkg=$pkg cls=$cls matched=$matchedNeedle"
+            "blocked-page: pkg=$pkg cls=$cls fg=$fgPkg/$fgCls matched=$matchedNeedle"
         )
 
         // 递进惩罚：2 分钟内第1次20s / 第2次30s / 第3次+60s（上限），记进 get_focus 日志。
@@ -132,6 +153,23 @@ class FocusAccessibilityService : AccessibilityService() {
 
         // ③ 黑屏已在 escalatingBlockedPageBlackout 里按 doBlackout 开关处理。
         //    顺序：先 HOME 把违规页压后台 → 再锁屏 → 解锁回到的是锁机页/HOME，不是违规页。
+    }
+
+    /** 页面可见文字：dump 前台窗口节点树（text + contentDescription）+ 事件自带文字。 */
+    private fun dumpVisibleText(event: AccessibilityEvent): String {
+        val sb = StringBuilder()
+        (event.text ?: emptyList()).forEach { t -> if (!t.isNullOrBlank()) sb.append(t).append(' ') }
+        runCatching {
+            val w = windows.firstOrNull { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION }
+            fun walk(n: android.view.accessibility.AccessibilityNodeInfo?, dep: Int) {
+                if (n == null || dep > 16) return
+                n.text?.toString()?.takeIf { it.isNotBlank() }?.let { sb.append(it).append(' ') }
+                n.contentDescription?.toString()?.takeIf { it.isNotBlank() }?.let { sb.append(it).append(' ') }
+                for (i in 0 until n.childCount) walk(n.getChild(i), dep + 1)
+            }
+            walk(w?.root, 0)
+        }
+        return sb.toString()
     }
 
     /**

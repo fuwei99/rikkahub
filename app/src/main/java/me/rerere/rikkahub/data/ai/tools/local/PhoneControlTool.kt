@@ -226,6 +226,21 @@ internal fun buildPhoneControlTool(): Tool = Tool(
                     }
                     stringArray("whitelist")?.let { next = next.copy(whitelist = it) }
                     stringArray("blocked_pages")?.let { next = next.copy(blockedPages = it) }
+                    (p["blocked_page_rules"] as? kotlinx.serialization.json.JsonArray)?.let { arr ->
+                        next = next.copy(blockedPageRules = arr.mapNotNull { el ->
+                            val o = el as? kotlinx.serialization.json.JsonObject ?: return@mapNotNull null
+                            fun str(k: String) = (o[k] as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull ?: ""
+                            fun strs(k: String) = (o[k] as? kotlinx.serialization.json.JsonArray)
+                                ?.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull?.trim() }
+                                ?.filter { it.isNotEmpty() } ?: emptyList()
+                            me.rerere.rikkahub.focus.BlockedPageRule(
+                                name = str("name"),
+                                packages = strs("packages"),
+                                classes = strs("classes"),
+                                keywords = strs("keywords"),
+                            )
+                        })
+                    }
                     if (p.containsKey("blackout_on_blocked_page")) {
                         next = next.copy(blackoutOnBlockedPage = boolVal("blackout_on_blocked_page", cur.blackoutOnBlockedPage))
                     }
@@ -305,6 +320,16 @@ private fun lockscreenConfigJson(c: me.rerere.rikkahub.focus.LockScreenConfig): 
         ))
         put("blockedPages", kotlinx.serialization.json.JsonArray(
             c.blockedPages.map { kotlinx.serialization.json.JsonPrimitive(it) }
+        ))
+        put("blockedPageRules", kotlinx.serialization.json.JsonArray(
+            c.blockedPageRules.map { r ->
+                buildJsonObject {
+                    put("name", r.name)
+                    put("packages", kotlinx.serialization.json.JsonArray(r.packages.map { kotlinx.serialization.json.JsonPrimitive(it) }))
+                    put("classes", kotlinx.serialization.json.JsonArray(r.classes.map { kotlinx.serialization.json.JsonPrimitive(it) }))
+                    put("keywords", kotlinx.serialization.json.JsonArray(r.keywords.map { kotlinx.serialization.json.JsonPrimitive(it) }))
+                }
+            }
         ))
         put("blackoutOnBlockedPage", c.blackoutOnBlockedPage)
         put("blockedPageBlackoutSeconds", c.blockedPageBlackoutSeconds)
